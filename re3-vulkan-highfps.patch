@@ -205,6 +205,22 @@ index 4e798be3bbc15691f8687494dee755266b0f9e06..1c845a726d85d7d15d411bae6fd26105
 +		TRACK_MOVED_ENTITY(pObject);
 @@ -562,0 +565 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 +		TRACK_MOVED_ENTITY(pObject);
+diff --git a/src/core/CdStreamPosix.cpp b/src/core/CdStreamPosix.cpp
+index bc9129eb5ad70fad62804d385f5a405d305c8065..6e1ffcfd78ec63dfccfbc18d5f524a98941665e5 100644
+--- a/src/core/CdStreamPosix.cpp
++++ b/src/core/CdStreamPosix.cpp
+@@ -401 +401,6 @@ CdStreamSync(int32 channel)
+-		while (pChannel->bLocked && pChannel->nSectorsToRead != 0){
++		// The stream thread clears nSectorsToRead and then reads bLocked; we set bLocked and
++		// then read nSectorsToRead. Without full fences on both sides each thread can miss
++		// the other's store (ARM reorders them), the thread doesn't post and we wait forever.
++		__atomic_thread_fence(__ATOMIC_SEQ_CST);
++		while (__atomic_load_n(&pChannel->bLocked, __ATOMIC_ACQUIRE) &&
++		       __atomic_load_n(&pChannel->nSectorsToRead, __ATOMIC_ACQUIRE) != 0){
+@@ -510 +515,2 @@ void *CdStreamThread(void *param)
+-		if ( pChannel->bLocked )
++		__atomic_thread_fence(__ATOMIC_SEQ_CST);	// see CdStreamSync
++		if ( __atomic_load_n(&pChannel->bLocked, __ATOMIC_ACQUIRE) )
 diff --git a/src/core/Fixed30.h b/src/core/Fixed30.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..a7782f4ae0b362d449b63a09ea65ecfcc7004bd9

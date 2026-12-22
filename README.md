@@ -4,7 +4,7 @@ Build re3 (GTA III) for Linux with SDL2, [librw-vulkan](https://github.com/Polar
 
 This is a patch, a build script and this guide. No game assets, executables or saves are included. You need your own legally obtained copy of the classic PC version of GTA III, not the Definitive Edition.
 
-**Looking for the R36S / PortMaster package?** Use [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases) instead. That package does not include the interpolation yet.
+**Looking for the R36S / PortMaster package?** Use [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases) instead.
 
 ## Build on Linux
 
@@ -42,7 +42,7 @@ Interpolation adds up to one simulation tick of visual latency. Set `RE3_NO_PLAY
 | --- | --- |
 | [nosro1/re3, `sdl2`](https://github.com/nosro1/re3/tree/ead2747eadbbdbf0e134eea6679364153dd6c4b8) | `ead2747eadbbdbf0e134eea6679364153dd6c4b8` |
 | [Polarrrris/librw-vulkan, `vulkan`](https://github.com/Polarrrris/librw-vulkan/tree/e9e7fa7ee06da13fbf17f7149ca045677a7e213a) | `e9e7fa7ee06da13fbf17f7149ca045677a7e213a` |
-| Expected patched Git tree, including the librw gitlink | `110a5ba288cb6f6f2e4a53e7701bd08fe4c693ab` |
+| Expected patched Git tree, including the librw gitlink | `f8fe4f77f7e2cae5727b0ea78c8d1fbcbc74d9ba` |
 
 The patch already contains the changes of `re3-vulkan.patch` from the PortMaster package. Do not apply it on top of that patch or on a different upstream revision. To apply it by hand, use a fresh checkout of the base commit, run `git apply --index --unidiff-zero --whitespace=error-all /absolute/path/to/re3-vulkan-highfps.patch` and compare `git write-tree` with the value above.
 
