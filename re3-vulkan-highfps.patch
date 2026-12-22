@@ -1,0 +1,2561 @@
+diff --git a/.gitmodules b/.gitmodules
+index 882a34e80ec18e0da66a9cb1dc814c138d955419..ac7a6a8a0c3c11258b62af398e1f02bfdc244f86 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -15,2 +15,2 @@
+-	url = https://github.com/nosro1/librw.git
+-	branch = master
++	url = https://github.com/Polarrrris/librw-vulkan.git
++	branch = vulkan
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5ccf2b4467d611d257688c4d0c0564e6016dc36a..941b0e6fc9108720dcf051274b1a12d7a6e5cc0c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -49 +49,5 @@ option(${PROJECT}_VENDORED_LIBRW "Use vendored librw" ON)
+-if(${PROJECT}_VENDORED_LIBRW)
++set(RE3_LIBRW_SOURCE_DIR "" CACHE PATH "Build against an external librw source tree")
++option(RE3_FIXED30 "Experimental 30 Hz simulation with interpolated camera (SDL2)" OFF)
++if(RE3_LIBRW_SOURCE_DIR)
++    add_subdirectory("${RE3_LIBRW_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/librw")
++elseif(${PROJECT}_VENDORED_LIBRW)
+@@ -54,0 +59,17 @@ add_subdirectory(src)
++if(RE3_FIXED30)
++    if(NOT LIBRW_GL3_GFXLIB STREQUAL "SDL2")
++        message(FATAL_ERROR "RE3_FIXED30 currently requires SDL2")
++    endif()
++    target_compile_definitions(${EXECUTABLE} PRIVATE RE3_FIXED30)
++    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
++        # Link only the timer and IK routines the headless regression exercises.
++        add_executable(re3_fixed30_test EXCLUDE_FROM_ALL
++            tests/fixed30.cpp src/core/Timer.cpp src/peds/PedIK.cpp)
++        target_include_directories(re3_fixed30_test PRIVATE $<TARGET_PROPERTY:re3,INCLUDE_DIRECTORIES>)
++        target_compile_definitions(re3_fixed30_test PRIVATE $<TARGET_PROPERTY:re3,COMPILE_DEFINITIONS>)
++        target_compile_options(re3_fixed30_test PRIVATE -ffunction-sections -fdata-sections)
++        target_link_options(re3_fixed30_test PRIVATE -Wl,--gc-sections)
++        target_link_libraries(re3_fixed30_test PRIVATE librw::librw)
++        set_target_properties(re3_fixed30_test PROPERTIES CXX_STANDARD 11)
++    endif()
++endif()
+diff --git a/docs/fixed30.md b/docs/fixed30.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e517e562024df70ddad633b55697674bce5b307a
+--- /dev/null
++++ b/docs/fixed30.md
+@@ -0,0 +1,85 @@
++# Fixed 30 Hz gameplay experiment
++
++Keep the game worktree and the development librw worktree separate. The
++`RE3_LIBRW_SOURCE_DIR` CMake path overrides the vendored submodule without
++changing the recorded gitlink. Leave it empty for the existing build behavior.
++Use a librw checkout exposing `rw::FixedStepClock` and `rw::interpolateRigid`.
++
++For a Linux SDL2/Vulkan host, from the re3 root:
++
++```sh
++cmake -S . -B ../build-re3-fixed30-on -G Ninja \
++  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
++  -DCMAKE_C_FLAGS='-fno-strict-aliasing -fwrapv' \
++  -DCMAKE_CXX_FLAGS='-fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks' \
++  -DRE3_LIBRW_SOURCE_DIR="$HOME/Projects/librw-vulkan" \
++  -DLIBRW_PLATFORM=GL3 -DLIBRW_GL3_GFXLIB=SDL2 -DLIBRW_GL3_VULKAN=ON \
++  -DLIBRW_TOOLS=OFF -DLIBRW_INSTALL=OFF -DRE3_INSTALL=OFF -DRE3_FIXED30=ON
++cmake --build ../build-re3-fixed30-on --target re3 re3_fixed30_test
++../build-re3-fixed30-on/re3_fixed30_test
++```
++
++`RE3_FIXED30` defaults to OFF. In the experimental build, turn the in-game
++frame limiter **off** for fixed simulation and independent presentation.
++VSync still controls presentation. The ordinary limiter, menus, pause,
++cutscenes and replay use the original update path. For an unambiguous
++baseline, build in a separate directory with `-DRE3_FIXED30=OFF`.
++
++The first active frame seeds the camera with one game tick. Thereafter the
++scheduler consumes monotonic elapsed time, with at most four steps per draw.
++Long stalls discard backlog. A jump over 20 world
++units collapses the snapshot pair, and so does a camera switch with a visible
++jump or turn. Seamless mode changes, such as entering a car, keep interpolating. Interpolation introduces up to one simulation
++step of additional camera latency. The temporary RW camera transform and
++render delta are restored at scope exit. Pedestrians (including occupants),
++vehicle roots, moving non-pickup objects and FOV use the same factor. Pool
++handles, models, frames, skin hierarchies and passenger vehicle handles must
++match. Animated entry and exit can bridge the on-foot/seat boundary when the
++preceding tick identifies the same vehicle and the root moved at most one
++world unit. Live application and restoration still require exact handles.
++Cuts, jumps over five units and non-rigid transforms break the pair.
++Attached peds are excluded. `RE3_NO_PLAYER_INTERPOLATION=1` disables only the
++player's interpolation. Reconfigure CMake to include `src/core/FixedWorld.cpp`.
++
++GTA III peds are usually not skinned: each limb is an atomic with its own
++frame. `FixedPedPose` interpolates those limb frames and falls back to the
++tick pose for a limb whose frame was replaced or is not rigid. Skinned peds
++use the skin hierarchy, as in the reVC version.
++
++Garage doors, the lift bridge, cranes and script-moved objects are static
++entities (often dummies or buildings) that game code repositions directly.
++`TRACK_MOVED_ENTITY` registers them before each move, and `FixedWorld`
++interpolates them until one tick after the last move.
++
++In fixed mode, wheel contact, rotor updates, door swing (including the
++bonnet and boot where applicable), and moving boat parts advance at tick
++cadence. Missing or replaced hinges start fresh. Real helicopter rotors do
++not use the bonnet/boot hinge path. Wheel heights, accumulated rotation,
++steering, turret, aircraft parts and local boat frames are temporarily sampled
++for drawing. Train and aircraft lamps, vehicle glare and ground projections
++use the presented body transform. Car antennas interpolate their segments.
++
++Render-only submissions use a separate tick count (including zero), fractional
++milliseconds and interpolated time. This covers shadow replay, particle
++motion/trails, waves, rain, tree and banner sway, model fade-in, HUD counters,
++marker retention and corona history. The sun, moon and clouds follow the
++presented camera.
++Draws restore the game RNG state; selected light and pickup emitters also
++use stable per-tick samples. Pickup transforms and light-controlled object
++visibility are temporary. This does not guarantee identical gameplay across
++refresh rates. At low frame rates display-only emissions, projected trails
++and framebuffer history cannot reconstruct skipped images.
++
++For the CPU-only librw regression, from the librw root:
++
++```sh
++c++ -std=c++11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
++  tests/fixedstep.cpp src/base.cpp -o ../librw_fixedstep_test
++../librw_fixedstep_test
++```
++
++The headless regression uses the real timer, IK and pose code with stubbed
++wall time and frame notifications. It is not a substitute for a gameplay run.
++Compare walking, turns, aiming and driving from the same save, check mouse and
++controller input, pause/resume, cutscenes, camera cuts, loading and frame pacing.
++Watch for camera-to-player judder and HUD, light or trail changes at high FPS.
+diff --git a/src/control/Bridge.cpp b/src/control/Bridge.cpp
+index e873062bb74a848215cdd1deb1d5e35d25f56f82..a0fefddeed1d5dc5b271a6ad030a9ce7ce0c82bb 100644
+--- a/src/control/Bridge.cpp
++++ b/src/control/Bridge.cpp
+@@ -7,0 +8 @@
++#include "FixedWorld.h"
+@@ -95,0 +97,3 @@ void CBridge::Update()
++		TRACK_MOVED_ENTITY(pLiftPart);
++		TRACK_MOVED_ENTITY(pLiftRoad);
++		TRACK_MOVED_ENTITY(pWeight);
+diff --git a/src/control/Garages.cpp b/src/control/Garages.cpp
+index bb919eaee2180e428e96100e8c10f707e38c7509..b99331f156d6763d9d4b5e372f286515552db62d 100644
+--- a/src/control/Garages.cpp
++++ b/src/control/Garages.cpp
+@@ -27,0 +28 @@
++#include "FixedWorld.h"
+@@ -1482,0 +1484,2 @@ void CGarage::UpdateDoorsHeight()
++	TRACK_MOVED_ENTITY(m_pDoor1);
++	TRACK_MOVED_ENTITY(m_pDoor2);
+@@ -1509,0 +1513 @@ void CGarage::UpdateCrusherAngle()
++	TRACK_MOVED_ENTITY(m_pDoor2);
+@@ -1517,0 +1522,2 @@ void CGarage::UpdateCrusherShake(float X, float Y)
++	TRACK_MOVED_ENTITY(m_pDoor1);
++	TRACK_MOVED_ENTITY(m_pDoor2);
+diff --git a/src/control/Pickups.cpp b/src/control/Pickups.cpp
+index 8d3472ea39e0db5573c279399d9cb98d96280343..ed536cb3f03a99c9b3bb71c8f3b651391deaeea0 100644
+--- a/src/control/Pickups.cpp
++++ b/src/control/Pickups.cpp
+@@ -691,0 +692,6 @@ CPickups::Update()
++static uint32
++PickupVisualRandom(CEntity *entity, uint32 salt)
++{
++	return CTimer::VisualRandom(uint32(entity->m_randomSeed) ^ salt);
++}
++
+@@ -699 +705 @@ CPickups::DoPickUpEffects(CEntity *entity)
+-		float modifiedSin = 0.3f * (Sin((float)((CTimer::GetTimeInMilliseconds() + (uintptr)entity) & 0x7FF) * DEGTORAD(360.0f / 0x800)) + 1.0f);
++		float modifiedSin = 0.3f * (Sin((float)((CTimer::GetRenderTimeInMilliseconds() + (uintptr)entity) & 0x7FF) * DEGTORAD(360.0f / 0x800)) + 1.0f);
+@@ -719 +725 @@ CPickups::DoPickUpEffects(CEntity *entity)
+-		float colorModifier = ((CGeneral::GetRandomNumber() & 0x1F) * 0.015f + 1.0f) * modifiedSin * 0.15f;
++		float colorModifier = ((PickupVisualRandom(entity, 0x50494301u) & 0x1F) * 0.015f + 1.0f) * modifiedSin * 0.15f;
+@@ -724 +730 @@ CPickups::DoPickUpEffects(CEntity *entity)
+-		float radius = (CGeneral::GetRandomNumber() & 0xF) * 0.1f + 3.0f;
++		float radius = (PickupVisualRandom(entity, 0x50494302u) & 0xF) * 0.1f + 3.0f;
+@@ -726 +732 @@ CPickups::DoPickUpEffects(CEntity *entity)
+-		float size = (CGeneral::GetRandomNumber() & 0xF) * 0.0005f + 0.6f;
++		float size = (PickupVisualRandom(entity, 0x50494303u) & 0xF) * 0.0005f + 0.6f;
+@@ -758 +764 @@ CPickups::DoPickUpEffects(CEntity *entity)
+-		float angle = (float)(CTimer::GetTimeInMilliseconds() & 0x7FF) * DEGTORAD(360.0f / 0x800);
++		float angle = (float)(CTimer::GetRenderTimeInMilliseconds() & 0x7FF) * DEGTORAD(360.0f / 0x800);
+@@ -783 +789 @@ CPickups::DoMineEffects(CEntity *entity)
+-		float s = Sin((float)((CTimer::GetTimeInMilliseconds() + (uintptr)entity) & 0x1FF) * DEGTORAD(360.0f / 0x200));
++		float s = Sin((float)((CTimer::GetRenderTimeInMilliseconds() + (uintptr)entity) & 0x1FF) * DEGTORAD(360.0f / 0x200));
+@@ -791 +797 @@ CPickups::DoMineEffects(CEntity *entity)
+-	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetTimeInMilliseconds() & 0x3FF) * DEGTORAD(360.0f / 0x400));
++	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetRenderTimeInMilliseconds() & 0x3FF) * DEGTORAD(360.0f / 0x400));
+@@ -802 +808 @@ CPickups::DoMoneyEffects(CEntity *entity)
+-		float s = Sin((float)((CTimer::GetTimeInMilliseconds() + (uintptr)entity) & 0x3FF) * DEGTORAD(360.0f / 0x400));
++		float s = Sin((float)((CTimer::GetRenderTimeInMilliseconds() + (uintptr)entity) & 0x3FF) * DEGTORAD(360.0f / 0x400));
+@@ -810 +816 @@ CPickups::DoMoneyEffects(CEntity *entity)
+-	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetTimeInMilliseconds() & 0x7FF) * DEGTORAD(360.0f / 0x800));
++	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetRenderTimeInMilliseconds() & 0x7FF) * DEGTORAD(360.0f / 0x800));
+@@ -821 +827 @@ CPickups::DoCollectableEffects(CEntity *entity)
+-		float s = Sin((float)((CTimer::GetTimeInMilliseconds() + (uintptr)entity) & 0x7FF) * DEGTORAD(360.0f / 0x800));
++		float s = Sin((float)((CTimer::GetRenderTimeInMilliseconds() + (uintptr)entity) & 0x7FF) * DEGTORAD(360.0f / 0x800));
+@@ -829 +835 @@ CPickups::DoCollectableEffects(CEntity *entity)
+-	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetTimeInMilliseconds() & 0xFFF) * DEGTORAD(360.0f / 0x1000));
++	entity->GetMatrix().SetRotateZOnly((float)(CTimer::GetRenderTimeInMilliseconds() & 0xFFF) * DEGTORAD(360.0f / 0x1000));
+diff --git a/src/control/Script4.cpp b/src/control/Script4.cpp
+index 4e798be3bbc15691f8687494dee755266b0f9e06..1c845a726d85d7d15d411bae6fd2610555409cc4 100644
+--- a/src/control/Script4.cpp
++++ b/src/control/Script4.cpp
+@@ -41,0 +42 @@
++#include "FixedWorld.h"
+@@ -503,0 +505 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
++		TRACK_MOVED_ENTITY(pObject);
+@@ -562,0 +565 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
++		TRACK_MOVED_ENTITY(pObject);
+diff --git a/src/core/Fixed30.h b/src/core/Fixed30.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7782f4ae0b362d449b63a09ea65ecfcc7004bd9
+--- /dev/null
++++ b/src/core/Fixed30.h
+@@ -0,0 +1,135 @@
++#pragma once
++
++#include "Timer.h"
++#include "PointLights.h"
++#include "Draw.h"
++
++#ifndef FIX_BUGS
++#error RE3_FIXED30 requires FIX_BUGS
++#endif
++
++// Match the full state in re3.cpp, including platforms with 32-bit long.
++#ifdef USE_PS2_RAND
++extern unsigned long long myrand_seed;
++#else
++extern unsigned long myrand_seed;
++#endif
++
++// The caller supplies monotonic time and the active RenderWare camera frame.
++class FixedGameplay
++{
++	typedef rw::FixedStepClock<30, 4> Clock;
++	rw::int64 lastNs = 0;
++	Clock clock;
++	RwMatrix previous = {}, current = {};
++	RwFrame *camera = nil;
++	uint32 frame = 0;
++	int16 tickLights = 0;
++	float alpha = 0.0f;
++	float renderStep = 0.0f;
++	bool continuous = false, stale = false;
++	float residualMs = 0.0f;
++	float previousFov = 0, currentFov = 0;
++	unsigned ticks = 0;
++public:
++	bool active(void) const { return camera != nil; }
++	bool stalled(void) const { return stale; }
++	float renderAlpha(void) const { return alpha; }
++
++	void reset(void)
++	{
++		clock.reset();
++		stale = false;
++		residualMs = 0.0f;
++		camera = nil;
++	}
++
++	unsigned begin(rw::int64 now, RwFrame *active)
++	{
++		rw::int64 elapsed = now - lastNs;
++		lastNs = now;
++		if(!camera || camera != active || frame != CTimer::GetFrameCounter()){
++			reset();
++			continuous = false;
++			alpha = 0.0f;
++			renderStep = CTimer::GetDefaultTimeStep();
++			return ticks = 1;
++		}
++		Clock::Frame plan = clock.advance(elapsed);
++		continuous = !plan.discontinuity;
++		if(plan.discontinuity && !plan.ticks) stale = true;
++		alpha = float(plan.alpha);
++		renderStep = continuous ? float(elapsed * (50.0 / 1.0e9)) : CTimer::GetDefaultTimeStep();
++		if(!continuous){
++			previous = current;
++			previousFov = currentFov;
++		}
++		return ticks = plan.ticks;
++	}
++
++	bool capture(RwFrame *next, bool cameraCut)
++	{
++		previous = current;
++		current = *RwFrameGetMatrix(next);
++		float moved = rw::length(rw::sub(current.pos, previous.pos));
++		// The game also flags seamless mode changes, such as entering a car.
++		// Only a visible jump is a cut: anything else would freeze the scene for a tick.
++		bool cut = stale || !continuous || camera != next || moved > 20.0f ||
++		           (cameraCut && (moved > 1.0f || rw::dot(current.at, previous.at) < 0.97f));
++		stale = false;
++		if(cut) previous = current;
++		previousFov = currentFov;
++		currentFov = CDraw::GetFOV();
++		if(cut) previousFov = currentFov;
++		camera = next;
++		frame = CTimer::GetFrameCounter();
++		tickLights = CPointLights::NumLights;
++		return cut;
++	}
++
++	// The game matrix and tick counters remain authoritative. Present a temporary
++	// RW pose and a display-sized delta to effects, even on zero-tick frames.
++	class RenderScope
++	{
++		RwFrame *target;
++		RwMatrix saved = {};
++		float step, unclipped, fov;
++		decltype(myrand_seed) gameplaySeed;
++	public:
++		RenderScope(const RenderScope &) = delete;
++		RenderScope &operator=(const RenderScope &) = delete;
++		explicit RenderScope(FixedGameplay &game) : target(game.camera)
++		{
++			if(!target) return;
++			// Legacy draw calls still use myrand(). Never feed their draws into the next tick.
++			gameplaySeed = myrand_seed;
++			fov = CDraw::GetFOV();
++			CDraw::SetFOV(rw::interpolateScalar(game.previousFov, game.currentFov, game.alpha));
++			step = CTimer::GetTimeStep();
++			unclipped = CTimer::GetTimeStepNonClipped();
++			float dt = game.renderStep * CTimer::GetTimeScale();
++			CTimer::SetTimeStep(Min(dt, 3.0f));
++			CTimer::SetTimeStepNonClipped(dt);
++			// Carry fractional milliseconds for integer HUD timers at high refresh rates.
++			game.residualMs += CTimer::GetTimeStep() * 20.0f;
++			uint32 whole = uint32(game.residualMs);
++			game.residualMs -= whole;
++			CTimer::Presentation() = {int(game.ticks), game.stale ? 1.0f : game.alpha, whole};
++			CPointLights::NumLights = game.tickLights;
++			saved = *RwFrameGetMatrix(target);
++			*RwFrameGetMatrix(target) = rw::interpolateRigid(game.previous, game.current, game.alpha);
++			RwFrameUpdateObjects(target);
++		}
++		~RenderScope()
++		{
++			if(!target) return;
++			*RwFrameGetMatrix(target) = saved;
++			RwFrameUpdateObjects(target);
++			myrand_seed = gameplaySeed;
++			CTimer::Presentation() = {-1, 1.0f, 0};
++			CDraw::SetFOV(fov);
++			CTimer::SetTimeStep(step);
++			CTimer::SetTimeStepNonClipped(unclipped);
++		}
++	};
++};
+diff --git a/src/core/FixedPedPose.h b/src/core/FixedPedPose.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..948a9947b0b3c3b581cd79849b6ebfc7f9467fe3
+--- /dev/null
++++ b/src/core/FixedPedPose.h
+@@ -0,0 +1,167 @@
++#pragma once
++
++#include "rphanim.h"
++#include "AnimBlendClumpData.h"
++
++// Compare live handles before touching any object retained across simulation ticks.
++struct FixedTarget
++{
++	RwFrame *root;
++	RpHAnimHierarchy *skin;
++	CAnimBlendClumpData *joints;	// rigid body parts, one frame each (original III peds)
++	int32 handle, model, parent;
++
++	bool sameEntity(const FixedTarget &other) const
++	{
++		return root && root == other.root && skin == other.skin && joints == other.joints &&
++		       handle == other.handle && model == other.model;
++	}
++
++	bool matches(const FixedTarget &other) const
++	{
++		return sameEntity(other) && parent == other.parent;
++	}
++};
++
++template<int MaxBones>
++class FixedEntityPose
++{
++	struct Pose {
++		RwMatrix root;
++		rw::LocalPose bones[MaxBones ? MaxBones : 1];
++	};
++	struct Joint { RwFrame *frame; bool rigid; };
++	Pose previous = {}, current = {}, saved = {};
++	Joint oldJoints[MaxBones ? MaxBones : 1] = {}, newJoints[MaxBones ? MaxBones : 1] = {};
++	RwMatrix savedJoints[MaxBones ? MaxBones : 1] = {};
++	FixedTarget target = {};
++	bool applied = false;
++	int count = 0;
++	bool paired = false;
++	int32 transitionVehicle = -1;
++
++	static int boneCount(RpHAnimHierarchy *skin)
++	{
++		if(!skin || !skin->matrices || !skin->interpolator || skin->numNodes <= 0 || skin->numNodes > MaxBones)
++			return 0;
++		rw::AnimInterpolator *anim = skin->interpolator;
++		if(anim->numNodes != skin->numNodes || anim->currentInterpKeyFrameSize != sizeof(rw::HAnimInterpFrame))
++			return 0;
++		return skin->numNodes;
++	}
++
++	static int jointCount(CAnimBlendClumpData *joints)
++	{
++		return joints && joints->frames && joints->numFrames > 0 && joints->numFrames <= MaxBones ? joints->numFrames : 0;
++	}
++
++	static int poseCount(const FixedTarget &t) { return t.skin ? boneCount(t.skin) : jointCount(t.joints); }
++
++	// A severed or rescaled limb has no rotation to interpolate: leave it at the tick pose.
++	bool jointPaired(const FixedTarget &live, int i) const
++	{
++		return oldJoints[i].rigid && newJoints[i].rigid && oldJoints[i].frame == newJoints[i].frame &&
++		       newJoints[i].frame == live.joints->frames[i].frame;
++	}
++
++	static rw::HAnimInterpFrame &bone(RpHAnimHierarchy *skin, int index)
++	{
++		return *reinterpret_cast<rw::HAnimInterpFrame*>(skin->interpolator->getInterpFrame(index));
++	}
++
++public:
++	void reset(void) { target = {}; paired = false; transitionVehicle = -1; }
++
++	bool capture(FixedTarget next, bool cut, int32 animatedVehicle = -1)
++	{
++		if(!next.root || !rw::isRigidTransform(*RwFrameGetMatrix(next.root))){
++			reset();
++			return false;
++		}
++		int n = poseCount(next);
++		previous = current;
++		if(MaxBones) memcpy(oldJoints, newJoints, sizeof(oldJoints));
++		current.root = *RwFrameGetMatrix(next.root);
++		float distance = rw::length(rw::sub(current.root.pos, previous.root.pos));
++		// The last animation tick identifies the vehicle before the seat callback
++		// flips bInVehicle. Only bridge a short, continuous on-foot/seat handoff.
++		bool handoff = MaxBones && transitionVehicle >= 0 && distance <= 1.0f &&
++			(animatedVehicle < 0 || animatedVehicle == transitionVehicle) &&
++			((target.parent == -1 && next.parent == transitionVehicle) ||
++			 (target.parent == transitionVehicle && next.parent == -1));
++		paired = !cut && target.sameEntity(next) && n == count && distance <= 5.0f &&
++		         (target.parent == next.parent || handoff);
++		target = next;
++		transitionVehicle = animatedVehicle;
++		count = n;
++		for(int i = 0; i < n; i++){
++			if(next.skin){
++				const auto &f = bone(next.skin, i);
++				current.bones[i] = {f.q, f.t};
++			}else{
++				RwFrame *frame = next.joints->frames[i].frame;
++				newJoints[i] = {frame, frame && rw::isRigidTransform(*RwFrameGetMatrix(frame))};
++				if(newJoints[i].rigid)
++					current.bones[i] = {RwFrameGetMatrix(frame)->getRotation(), RwFrameGetMatrix(frame)->pos};
++			}
++		}
++		return paired;
++	}
++
++	// CPed::PreRender evaluates the skeleton from local channels, not world matrices.
++	bool apply(FixedTarget live, float alpha)
++	{
++		if(!paired || !target.matches(live) || poseCount(live) != count) return false;
++		saved.root = *RwFrameGetMatrix(live.root);
++		*RwFrameGetMatrix(live.root) = rw::interpolateRigid(previous.root, current.root, alpha);
++		// Dirtying the root resynchronises every joint below it.
++		RwFrameUpdateObjects(live.root);
++		for(int i = 0; i < count; i++){
++			if(!live.skin){
++				if(!jointPaired(live, i)) continue;
++				RwMatrix *mat = RwFrameGetMatrix(newJoints[i].frame);
++				savedJoints[i] = *mat;
++				auto pose = rw::interpolatePose(previous.bones[i], current.bones[i], alpha);
++				RwMatrix shown;
++				RwMatrix::makeRotation(&shown, pose.rotation);
++				shown.pos = pose.translation;
++				*mat = shown;
++				continue;
++			}
++			auto &f = bone(live.skin, i);
++			saved.bones[i] = {f.q, f.t};
++			auto pose = rw::interpolatePose(previous.bones[i], current.bones[i], alpha);
++			f.q = pose.rotation;
++			f.t = pose.translation;
++		}
++		applied = true;
++		return true;
++	}
++
++	bool restore(FixedTarget live)
++	{
++		if(!applied) return false;
++		applied = false;
++		if(!target.matches(live)) return false;
++		*RwFrameGetMatrix(live.root) = saved.root;
++		RwFrameUpdateObjects(live.root);
++		if(!live.skin){
++			// Limbs can only be severed by a tick, never between apply and restore.
++			if(poseCount(live) == count)
++				for(int i = 0; i < count; i++)
++					if(jointPaired(live, i)) *RwFrameGetMatrix(newJoints[i].frame) = savedJoints[i];
++		}else if(boneCount(live.skin) == count){
++			for(int i = 0; i < count; i++){
++				auto &f = bone(live.skin, i);
++				f.q = saved.bones[i].rotation;
++				f.t = saved.bones[i].translation;
++			}
++			if(count) RpHAnimHierarchyUpdateMatrices(live.skin);
++		}
++		return true;
++	}
++};
++
++// RpAnimBlendClumpInitSkinned uses a 64-entry bone table.
++typedef FixedEntityPose<64> FixedPedPose;
++typedef FixedEntityPose<0> FixedRigidPose;
+diff --git a/src/core/FixedWheels.h b/src/core/FixedWheels.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..13b07005d46281502db30a496d94f374323af595
+--- /dev/null
++++ b/src/core/FixedWheels.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++struct FixedEquipment
++{
++	float rotation, turret, spotX, spotY;
++
++	static float advanceRotor(float angle)
++	{
++		angle += TWOPI / 13.0f;
++		return angle > TWOPI ? angle - TWOPI : angle;
++	}
++
++	FixedEquipment sample(const FixedEquipment &next, float alpha) const
++	{
++		return {rw::interpolateWrapped(rotation, next.rotation, TWOPI, alpha),
++		        rw::interpolateWrapped(turret, next.turret, TWOPI, alpha),
++		        rw::interpolateScalar(spotX, next.spotX, alpha),
++		        rw::interpolateScalar(spotY, next.spotY, alpha)};
++	}
++};
++
++struct FixedWheels
++{
++	float rotation[4], height[4], steer;
++
++	FixedWheels sample(const FixedWheels &next, float alpha) const
++	{
++		FixedWheels result;
++		for(int i = 0; i < 4; i++){
++			// Ground wheels accumulate signed turns without wrapping. Preserve full revolutions.
++			result.rotation[i] = rw::interpolateScalar(rotation[i], next.rotation[i], alpha);
++			result.height[i] = rw::interpolateScalar(height[i], next.height[i], alpha);
++		}
++		result.steer = rw::interpolateScalar(steer, next.steer, alpha);
++		return result;
++	}
++};
+diff --git a/src/core/FixedWorld.cpp b/src/core/FixedWorld.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b87b3fd003cd21f31ea7fe5327eab76f2440c7ec
+--- /dev/null
++++ b/src/core/FixedWorld.cpp
+@@ -0,0 +1,332 @@
++#include "common.h"
++#ifdef RE3_FIXED30
++#include "Pools.h"
++#include "Boat.h"
++#include "Heli.h"
++#include "ModelIndices.h"
++#include "RwHelper.h"
++#include "RpAnimBlend.h"
++#include "Shadows.h"
++#include "Timer.h"
++#include "FixedWorld.h"
++#include "FixedPedPose.h"
++#include "FixedWheels.h"
++
++namespace {
++struct Hinge { int component; eDoors door; };
++const Hinge hinges[] = {
++	{CAR_DOOR_LF, DOOR_FRONT_LEFT}, {CAR_DOOR_RF, DOOR_FRONT_RIGHT},
++	{CAR_DOOR_LR, DOOR_REAR_LEFT}, {CAR_DOOR_RR, DOOR_REAR_RIGHT},
++	{CAR_BONNET, DOOR_BONNET}, {CAR_BOOT, DOOR_BOOT}
++};
++struct VehicleHistory {
++	FixedRigidPose pose, parts[ARRAY_SIZE(hinges)];
++	FixedEquipment oldParts = {}, newParts = {}, savedParts = {};
++	FixedWheels previous = {}, current = {}, saved = {};
++};
++
++FixedPedPose pedestrians[NUMPEDS];
++VehicleHistory vehicles[NUMVEHICLES];
++FixedRigidPose objects[NUMOBJECTS];
++struct ObjectEffect {
++	FixedTarget live;
++	RwMatrix root;
++	bool hidden;
++};
++ObjectEffect effects[NUMOBJECTS];
++int touched[NUMOBJECTS], numTouched;
++// Static entities never enter the moving object path, but garages, scripts,
++// the lift bridge and cranes still move them once per tick.
++struct MovedEntity {
++	int type, handle;	// type 0 marks a free entry
++	int ticks;	// captures left without another move
++	FixedRigidPose pose;
++};
++MovedEntity movedEntities[96];
++CStoredShadow tickShadows[MAX_STOREDSHADOWS];
++int16 numTickShadows;
++
++FixedTarget target(CPed *ped)
++{
++	static const bool skipPlayer = getenv("RE3_NO_PLAYER_INTERPOLATION") != nil;
++	if(!ped || !ped->m_rwObject || (skipPlayer && ped->IsPlayer()) ||
++	   RwObjectGetType(ped->m_rwObject) != rpCLUMP) return {};
++	RpClump *clump = ped->GetClump();
++	RpHAnimHierarchy *skin = IsClumpSkinned(clump) ? GetAnimHierarchyFromSkinClump(clump) : nil;
++	CAnimBlendClumpData *joints = skin ? nil : *RPANIMBLENDCLUMPDATA(clump);
++	int parent = ped->InVehicle() ? CPools::GetVehicleRef(ped->m_pMyVehicle) : -1;
++	return {RpClumpGetFrame(clump), skin, joints, CPools::GetPedRef(ped), ped->GetModelIndex(), parent};
++}
++
++FixedTarget target(CVehicle *v)
++{
++	if(!v || !v->m_rwObject) return {};
++	return {rwObjectGetParent(v->m_rwObject), nil, nil, CPools::GetVehicleRef(v), v->GetModelIndex(), v->m_vehType};
++}
++
++FixedTarget doorTarget(CAutomobile *car, const Hinge &part)
++{
++	if(!car->m_aCarNodes[part.component] || car->Damage.GetDoorStatus(part.door) == DOOR_STATUS_MISSING)
++		return {};
++	return {car->m_aCarNodes[part.component], nil, nil, CPools::GetVehicleRef(car), car->GetModelIndex(), part.component};
++}
++
++// The Rhino bonnet node is its turret and the Dodo boot node its rudder, not hinges.
++unsigned hingeCount(CAutomobile *car)
++{
++	int model = car->GetModelIndex();
++	return model == MI_DODO || model == MI_RHINO ? 4 : ARRAY_SIZE(hinges);
++}
++
++void captureDoors(CAutomobile *car, VehicleHistory &h, bool cut)
++{
++	unsigned count = hingeCount(car);
++	unsigned swing = car->GetModelIndex() == MI_DODO ? 2 : (count == 4 ? 0 : count);
++	for(unsigned i = 0; i < count; ++i){
++		const Hinge &part = hinges[i];
++		if(i < swing) car->ProcessSwingingDoor(part.component, part.door);
++		// Damage and detachment can change during ProcessSwingingDoor.
++		h.parts[i].capture(doorTarget(car, part), cut);
++	}
++}
++
++FixedEquipment equipment(CVehicle *v)
++{
++	if(v->IsCar()){
++		auto *car = static_cast<CAutomobile*>(v);
++		return {car->m_fPropellerRotation, car->m_fCarGunLR, 0, 0};
++	}
++	if(v->IsHeli()){
++		auto *heli = static_cast<CHeli*>(v);
++		return {heli->m_fRotorRotation, 0, heli->m_fSearchLightX, heli->m_fSearchLightY};
++	}
++	if(v->IsBoat()) return {static_cast<CBoat*>(v)->m_fMovingRotation, 0, 0, 0};
++	return {};
++}
++
++void setEquipment(CVehicle *v, const FixedEquipment &p)
++{
++	if(v->IsCar()){
++		auto *car = static_cast<CAutomobile*>(v);
++		car->m_fPropellerRotation = p.rotation;
++		car->m_fCarGunLR = p.turret;
++	}else if(v->IsHeli()){
++		auto *heli = static_cast<CHeli*>(v);
++		heli->m_fRotorRotation = p.rotation;
++		heli->m_fSearchLightX = p.spotX;
++		heli->m_fSearchLightY = p.spotY;
++	}else if(v->IsBoat())
++		static_cast<CBoat*>(v)->m_fMovingRotation = p.rotation;
++}
++
++FixedTarget target(CObject *obj)
++{
++	if(!obj || !obj->m_rwObject || obj->GetIsStatic() || obj->bIsPickup) return {};
++	return {rwObjectGetParent(obj->m_rwObject), nil, nil, CPools::GetObjectRef(obj), obj->GetModelIndex(), -1};
++}
++
++int entityHandle(CEntity *e)
++{
++	if(e->IsObject()) return CPools::GetObjectRef(static_cast<CObject*>(e));
++	if(e->IsBuilding()) return CPools::GetBuildingPool()->GetIndex(static_cast<CBuilding*>(e));
++	if(e->IsDummy()) return CPools::GetDummyPool()->GetIndex(static_cast<CDummy*>(e));
++	return -1;
++}
++
++// Streaming and dummy conversion can free the entity at any time: resolve its handle.
++FixedTarget target(const MovedEntity &m)
++{
++	CEntity *e = nil;
++	if(m.type == ENTITY_TYPE_OBJECT && CPools::GetObjectPool()){
++		CObject *obj = CPools::GetObject(m.handle);
++		// Moving objects and pickups have their own path.
++		if(obj && obj->GetIsStatic() && !obj->bIsPickup) e = obj;
++	}else if(m.type == ENTITY_TYPE_BUILDING && CPools::GetBuildingPool())
++		e = CPools::GetBuildingPool()->GetAt(m.handle);
++	else if(m.type == ENTITY_TYPE_DUMMY && CPools::GetDummyPool())
++		e = CPools::GetDummyPool()->GetAt(m.handle);
++	if(!e || !e->m_rwObject) return {};
++	return {rwObjectGetParent(e->m_rwObject), nil, nil, m.handle, e->GetModelIndex(), -2 - m.type};
++}
++
++template<class T>
++FixedWheels readWheels(T *v)
++{
++	FixedWheels w = {};
++	w.steer = v->m_fSteerAngle;
++	for(unsigned i = 0; i < ARRAY_SIZE(v->m_aWheelRotation); i++){
++		w.rotation[i] = v->m_aWheelRotation[i];
++		w.height[i] = v->m_aWheelPosition[i];
++	}
++	return w;
++}
++
++template<class T>
++void writeWheels(T *v, const FixedWheels &w)
++{
++	v->m_fSteerAngle = w.steer;
++	for(unsigned i = 0; i < ARRAY_SIZE(v->m_aWheelRotation); i++){
++		v->m_aWheelRotation[i] = w.rotation[i];
++		v->m_aWheelPosition[i] = w.height[i];
++	}
++}
++
++// Resolve every slot again on exit: streaming may have destroyed its original frame.
++void present(bool restore, float alpha)
++{
++	auto *vp = CPools::GetVehiclePool();
++	for(int i = 0; vp && i < vp->GetSize() && i < NUMVEHICLES; i++){
++		CVehicle *v = vp->GetSlot(i);
++		VehicleHistory &h = vehicles[i];
++		FixedTarget live = target(v);
++		if(!(restore ? h.pose.restore(live) : h.pose.apply(live, alpha))) continue;
++		if(!restore) h.savedParts = equipment(v);
++		setEquipment(v, restore ? h.savedParts : h.oldParts.sample(h.newParts, alpha));
++		if(v->IsCar()){
++			CAutomobile *car = static_cast<CAutomobile*>(v);
++			unsigned count = hingeCount(car);
++			for(unsigned j = 0; j < count; ++j){
++				FixedTarget door = doorTarget(car, hinges[j]);
++				if(restore) h.parts[j].restore(door);
++				else h.parts[j].apply(door, alpha);
++			}
++			if(!restore) h.saved = readWheels(car);
++			writeWheels(car, restore ? h.saved : h.previous.sample(h.current, alpha));
++		}
++	}
++	auto *pp = CPools::GetPedPool();
++	for(int i = 0; pp && i < pp->GetSize() && i < NUMPEDS; i++){
++		FixedTarget live = target(pp->GetSlot(i));
++		if(restore) pedestrians[i].restore(live);
++		else pedestrians[i].apply(live, alpha);
++	}
++	auto *op = CPools::GetObjectPool();
++	for(int i = 0; op && i < op->GetSize() && i < NUMOBJECTS; i++){
++		FixedTarget live = target(op->GetSlot(i));
++		if(restore) objects[i].restore(live);
++		else objects[i].apply(live, alpha);
++	}
++	for(auto &m : movedEntities){
++		if(!m.type) continue;
++		if(restore) m.pose.restore(target(m));
++		else m.pose.apply(target(m), alpha);
++	}
++}
++}
++
++void FixedWorld::track(CEntity *entity)
++{
++	if(!entity || !entity->m_rwObject) return;
++	int type = entity->GetType(), handle = entityHandle(entity);
++	if(handle < 0) return;
++	MovedEntity *slot = nil;
++	for(auto &m : movedEntities){
++		if(m.type == type && m.handle == handle){
++			m.ticks = 2;
++			return;
++		}
++		if(!slot && (!m.type || !target(m).root)) slot = &m;
++	}
++	if(!slot) return;
++	slot->type = type;
++	slot->handle = handle;
++	slot->ticks = 2;
++	slot->pose.reset();
++	// The pose before the first step, so that the movement also starts smoothly.
++	slot->pose.capture(target(*slot), true);
++}
++
++// Save only objects touched by draw-time effects, including on stalled frames.
++void FixedWorld::saveEffect(CObject *obj)
++{
++	if(!obj->m_rwObject) return;
++	int handle = CPools::GetObjectRef(obj);
++	int index = handle >> 8;
++	if(index < 0 || index >= NUMOBJECTS) return;
++	ObjectEffect &e = effects[index];
++	FixedTarget live = {rwObjectGetParent(obj->m_rwObject), nil, nil, handle, obj->GetModelIndex(), -1};
++	if(!live.root || e.live.matches(live)) return;
++	if(!e.live.root) touched[numTouched++] = index;
++	e.live = live;
++	e.root = *RwFrameGetMatrix(live.root);
++	e.hidden = obj->bDoNotRender;
++}
++
++void FixedWorld::capture(bool cut)
++{
++	auto *vp = CPools::GetVehiclePool();
++	for(int i = 0; vp && i < vp->GetSize() && i < NUMVEHICLES; i++){
++		CVehicle *v = vp->GetSlot(i);
++		VehicleHistory &h = vehicles[i];
++		FixedTarget live = target(v);
++		bool paired = h.pose.capture(live, cut);
++		if(!live.root) continue;
++		h.previous = h.current;
++		if(v->IsCar()){
++			CAutomobile *car = static_cast<CAutomobile*>(v);
++			car->UpdateSimpleWheelContacts();
++			car->AdvanceWheelRotation();
++			car->AdvanceMovingParts();
++			captureDoors(car, h, !paired);
++			h.current = readWheels(car);
++		}else if(v->IsBoat()){
++			// Unwrapped, but a tick is far below half a turn.
++			static_cast<CBoat*>(v)->m_fMovingRotation += 0.05f;
++		}else if(v->IsHeli()){
++			auto *heli = static_cast<CHeli*>(v);
++			heli->m_fRotorRotation = FixedEquipment::advanceRotor(heli->m_fRotorRotation);
++		}
++		h.oldParts = h.newParts;
++		h.newParts = equipment(v);
++	}
++	auto *pp = CPools::GetPedPool();
++	for(int i = 0; pp && i < pp->GetSize() && i < NUMPEDS; i++){
++		CPed *ped = pp->GetSlot(i);
++		int32 animatedVehicle = -1;
++		if(ped && ped->m_pMyVehicle && !ped->bVehExitWillBeInstant &&
++		   (ped->EnteringCar() || ped->m_nPedState == PED_EXIT_CAR))
++			animatedVehicle = CPools::GetVehicleRef(ped->m_pMyVehicle);
++		pedestrians[i].capture(target(ped), cut, animatedVehicle);
++	}
++	auto *op = CPools::GetObjectPool();
++	for(int i = 0; op && i < op->GetSize() && i < NUMOBJECTS; i++)
++		objects[i].capture(target(op->GetSlot(i)), cut);
++
++	for(auto &m : movedEntities){
++		if(!m.type) continue;
++		// One capture after the last move settles both poses at the end position.
++		if(--m.ticks < 0 || !target(m).root) m.type = 0;
++		else m.pose.capture(target(m), cut);
++	}
++
++	// Preserve only simulation submissions. PreRender rebuilds the rest per draw.
++	numTickShadows = CShadows::ShadowsStoredToBeRendered;
++	for(int i = 0; i < numTickShadows; i++) tickShadows[i] = CShadows::asShadowsStored[i];
++}
++
++FixedWorld::Scope::Scope(bool enabled, float alpha) : active(enabled)
++{
++	if(!active) return;
++	if(!CTimer::GetRenderTicks()){
++		CShadows::ShadowsStoredToBeRendered = numTickShadows;
++		for(int i = 0; i < numTickShadows; i++) CShadows::asShadowsStored[i] = tickShadows[i];
++	}
++	present(false, alpha);
++}
++
++FixedWorld::Scope::~Scope()
++{
++	while(numTouched){
++		ObjectEffect &e = effects[touched[--numTouched]];
++		CObject *obj = CPools::GetObjectPool() ? CPools::GetObject(e.live.handle) : nil;
++		if(obj && obj->m_rwObject && obj->GetModelIndex() == e.live.model &&
++		   rwObjectGetParent(obj->m_rwObject) == e.live.root){
++			obj->bDoNotRender = e.hidden;
++			*RwFrameGetMatrix(e.live.root) = e.root;
++			RwFrameUpdateObjects(e.live.root);
++		}
++		e.live = {};
++	}
++	if(active) present(true, 0.0f);
++}
++#endif
+diff --git a/src/core/FixedWorld.h b/src/core/FixedWorld.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..72754f3650334aa7f29b5f2981c7d790c179b3cb
+--- /dev/null
++++ b/src/core/FixedWorld.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++class CEntity;
++#ifdef RE3_FIXED30
++class CObject;
++class FixedWorld
++{
++public:
++	static void capture(bool cut);
++	static void saveEffect(CObject *obj);
++	// Call before moving a static entity (doors, bridge, cranes) in a game tick.
++	static void track(CEntity *entity);
++	class Scope
++	{
++		bool active;
++	public:
++		Scope(bool enabled, float alpha);
++		~Scope();
++		Scope(const Scope &) = delete;
++		Scope &operator=(const Scope &) = delete;
++	};
++};
++#define TRACK_MOVED_ENTITY(e) FixedWorld::track(e)
++#else
++#define TRACK_MOVED_ENTITY(e)
++#endif
+diff --git a/src/core/Radar.cpp b/src/core/Radar.cpp
+index b29c19ebe058c38f6d766a68d42dc371b140a708..6e39a9869c75ddceeb22fbe6d558a46bc993ecd4 100644
+--- a/src/core/Radar.cpp
++++ b/src/core/Radar.cpp
+@@ -10,0 +11 @@
++#include "Timer.h"
+@@ -439,0 +441,12 @@ bool CRadar::DisplayThisBlip(int32 counter)
++// Hang the arrow over the drawn body, not over its last simulated position.
++static CVector MarkerPosition(CEntity *entity)
++{
++#ifdef RE3_FIXED30
++	if (CTimer::IsFixedRender() && entity->m_rwObject) {
++		RwFrame *root = rwObjectGetParent(entity->m_rwObject);
++		if (root) return RwFrameGetMatrix(root)->pos;
++	}
++#endif
++	return entity->GetPosition();
++}
++
+@@ -449 +462 @@ void CRadar::Draw3dMarkers()
+-					CVector pos = entity->GetPosition();
++					CVector pos = MarkerPosition(entity);
+@@ -463 +476 @@ void CRadar::Draw3dMarkers()
+-					CVector pos = entity->GetPosition();
++					CVector pos = MarkerPosition(entity);
+@@ -473 +486 @@ void CRadar::Draw3dMarkers()
+-					CVector pos = entity->GetPosition();
++					CVector pos = MarkerPosition(entity);
+diff --git a/src/core/Timer.cpp b/src/core/Timer.cpp
+index e4f5b01e0f924242a03085ac525334cc3ee5cb82..3edaf9324fcfaddb00b436c5409b9d5744d2f340 100644
+--- a/src/core/Timer.cpp
++++ b/src/core/Timer.cpp
+@@ -86,0 +87,5 @@ void CTimer::Shutdown(void)
++#ifdef RE3_FIXED30
++void CTimer::Update(void) { UpdateInternal(false); }
++void CTimer::UpdateFixed(void) { UpdateInternal(true); }
++void CTimer::UpdateInternal(bool fixed)
++#else
+@@ -87,0 +93 @@ void CTimer::Update(void)
++#endif
+@@ -128,0 +135,8 @@ void CTimer::Update(void)
++#ifdef RE3_FIXED30
++	// Keep the wall-clock baseline current for streaming and menu transitions.
++	if(fixed){
++		dblUpdInMs = 1000.0 / 30.0;
++		frameTime = dblUpdInMs * ms_fTimeScale;
++	}
++#endif
++
+diff --git a/src/core/Timer.h b/src/core/Timer.h
+index 819bd30ce8d9e0120f11acdaefa8b630c57680c9..868881ee1b1a62d0fe2852d92eee6092ad00d70e 100644
+--- a/src/core/Timer.h
++++ b/src/core/Timer.h
+@@ -16,0 +17,3 @@ class CTimer
++#ifdef RE3_FIXED30
++	static void UpdateInternal(bool fixed);
++#endif
+@@ -25 +28,6 @@ public:
+-	static uint32 GetTimeStepInMilliseconds() { return ms_fTimeStep / 50.0f * 1000.0f; }
++	static uint32 GetTimeStepInMilliseconds() {
++#ifdef RE3_FIXED30
++		if(IsFixedRender()) return Presentation().deltaMs;
++#endif
++		return ms_fTimeStep / 50.0f * 1000.0f;
++	}
+@@ -51,0 +60,40 @@ public:
++#ifdef RE3_FIXED30
++	static void UpdateFixed(void);
++	struct RenderTime { int ticks; float alpha; uint32 deltaMs; };
++	static RenderTime &Presentation(void) { static RenderTime state = {-1, 1.0f, 0}; return state; }
++	static bool IsFixedRender(void) { return Presentation().ticks >= 0; }
++#endif
++	// Stable per emitter and tick, independent of draw order and refresh rate.
++	static uint32 VisualRandom(uint32 seed) {
++#ifdef RE3_FIXED30
++		if(IsFixedRender()){
++			uint32 x = seed + 0x9e3779b9u * (m_FrameCounter + 1u);
++			x = (x ^ (x >> 16)) * 0x7feb352du;
++			x = (x ^ (x >> 15)) * 0x846ca68bu;
++			return (x ^ (x >> 16)) & MYRAND_MAX;
++		}
++#endif
++		return myrand() & MYRAND_MAX;
++	}
++	static float GetEmissionStep(void) {
++#ifdef RE3_FIXED30
++		if(IsFixedRender()) return GetDefaultTimeStep() * GetTimeScale();
++#endif
++		return GetTimeStep();
++	}
++	// Discrete draw-time effects advance once per simulation step, not per draw.
++	static unsigned GetRenderTicks(void) {
++#ifdef RE3_FIXED30
++		if(IsFixedRender()) return unsigned(Presentation().ticks);
++#endif
++		return 1;
++	}
++	static uint32 GetRenderTimeInMilliseconds(void) {
++#ifdef RE3_FIXED30
++		if(IsFixedRender()){
++			uint32 span = m_snTimeInMilliseconds - m_snPreviousTimeInMilliseconds;
++			return m_snPreviousTimeInMilliseconds + uint32(span * Presentation().alpha);
++		}
++#endif
++		return m_snTimeInMilliseconds;
++	}
+diff --git a/src/core/config.h b/src/core/config.h
+index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..067433fef66eee9a797a125911f6eaa6bc640506 100644
+--- a/src/core/config.h
++++ b/src/core/config.h
+@@ -311 +311 @@ enum Config {
+-#ifdef LIBRW
++#if defined LIBRW
+diff --git a/src/core/main.cpp b/src/core/main.cpp
+index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..db0d860e19ff2bbf3ead9618df8021af386e70a8 100644
+--- a/src/core/main.cpp
++++ b/src/core/main.cpp
+@@ -77,0 +78,5 @@
++#ifdef RE3_FIXED30
++#include <chrono>
++#include "FixedWorld.h"
++#include "Fixed30.h"
++#endif
+@@ -1562,2 +1567,4 @@ Render2dStuffAfterFade(void)
+-void
+-Idle(void *arg)
++#ifdef RE3_FIXED30
++// Menus, loading and replay own their own clocks. Keep the original limiter path.
++static bool
++UseFixedGameplay(void)
+@@ -1565,2 +1572,4 @@ Idle(void *arg)
+-#ifdef ASPECT_RATIO_SCALE
+-	CDraw::SetAspectRatio(CDraw::FindAspectRatio());
++	return !FrontEndMenuManager.m_PrefsFrameLimiter && !FrontEndMenuManager.m_bMenuActive &&
++	       !CTimer::GetIsPaused() && !CCutsceneMgr::IsCutsceneProcessing() &&
++	       !CReplay::IsPlayingBack() && Scene.camera && RwCameraGetFrame(Scene.camera);
++}
+@@ -1569 +1578,4 @@ Idle(void *arg)
+-	CTimer::Update();
++static bool
++ProcessGameTick(void (*updateTimer)(void))
++{
++	updateTimer();
+@@ -1599 +1611 @@ Idle(void *arg)
+-		return;
++		return false;
+@@ -1618 +1630 @@ Idle(void *arg)
+-		return;
++		return false;
+@@ -1619,0 +1632,2 @@ Idle(void *arg)
++	return !FrontEndMenuManager.m_bWantToRestart && !FOUND_GAME_TO_LOAD;
++}
+@@ -1621,3 +1635,35 @@ Idle(void *arg)
+-	if(FrontEndMenuManager.m_bWantToRestart || FOUND_GAME_TO_LOAD)
+-	{
+-		return;
++void
++Idle(void *arg)
++{
++#ifdef ASPECT_RATIO_SCALE
++	CDraw::SetAspectRatio(CDraw::FindAspectRatio());
++#endif
++
++#ifdef RE3_FIXED30
++	static FixedGameplay gameplay;
++	if(arg && UseFixedGameplay()){
++		using namespace std::chrono;
++		auto now = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch());
++		unsigned ticks = gameplay.begin(now.count(), RwCameraGetFrame(Scene.camera));
++		if(!ticks){
++			tbInit();
++			CSprite2d::InitPerFrame();
++			CFont::InitPerFrame();
++		}
++		for(unsigned i = 0; i < ticks; i++){
++			C3dMarkers::BeginFixedTick(i == 0);
++			if(i) CShadows::ShadowsStoredToBeRendered = 0;
++			if(!ProcessGameTick(CTimer::UpdateFixed)){
++				gameplay.reset();
++				return;
++			}
++			if(!UseFixedGameplay()){
++				gameplay.reset();
++				break;
++			}
++			bool cut = gameplay.capture(RwCameraGetFrame(Scene.camera), TheCamera.Get_Just_Switched_Status());
++			FixedWorld::capture(cut);
++		}
++	}else{
++		gameplay.reset();
++		if(!ProcessGameTick(CTimer::Update)) return;
+@@ -1625 +1671,4 @@ Idle(void *arg)
+-	
++	FixedGameplay::RenderScope renderPose(gameplay);
++#else
++	if(!ProcessGameTick(CTimer::Update)) return;
++#endif
+@@ -1655,0 +1705,3 @@ Idle(void *arg)
++#ifdef RE3_FIXED30
++		FixedWorld::Scope worldPose(gameplay.active() && !gameplay.stalled(), gameplay.renderAlpha());
++#endif
+diff --git a/src/entities/Entity.cpp b/src/entities/Entity.cpp
+index c38f12c7878a2830520a5d95ed5cfb36cda6ac15..239117c015bd514a4116666b2914473379ccfadf 100644
+--- a/src/entities/Entity.cpp
++++ b/src/entities/Entity.cpp
+@@ -6,0 +7 @@
++#include "FixedWorld.h"
+@@ -281,0 +283,21 @@ CEntity::UpdateRpHAnim(void)
++// Keep the visual pickup pose in RW until drawing finishes, not in game state.
++static void
++PreRenderPickup(CEntity *entity, void (*effects)(CEntity *))
++{
++#ifdef RE3_FIXED30
++	if(CTimer::IsFixedRender()){
++		FixedWorld::saveEffect(static_cast<CObject*>(entity));
++		CMatrix saved(entity->GetMatrix());
++		effects(entity);
++		entity->GetMatrix().UpdateRW();
++		entity->UpdateRwFrame();
++		// Assignment would also overwrite the attached RW presentation matrix.
++		entity->GetMatrix().CopyOnlyMatrix(saved);
++		return;
++	}
++#endif
++	effects(entity);
++	entity->GetMatrix().UpdateRW();
++	entity->UpdateRwFrame();
++}
++
+@@ -299,3 +321 @@ CEntity::PreRender(void)
+-			CPickups::DoCollectableEffects(this);
+-			GetMatrix().UpdateRW();
+-			UpdateRwFrame();
++			PreRenderPickup(this, CPickups::DoCollectableEffects);
+@@ -303,3 +323 @@ CEntity::PreRender(void)
+-			CPickups::DoMoneyEffects(this);
+-			GetMatrix().UpdateRW();
+-			UpdateRwFrame();
++			PreRenderPickup(this, CPickups::DoMoneyEffects);
+@@ -310,3 +328 @@ CEntity::PreRender(void)
+-				CPickups::DoMineEffects(this);
+-				GetMatrix().UpdateRW();
+-				UpdateRwFrame();
++				PreRenderPickup(this, CPickups::DoMineEffects);
+@@ -316,3 +332 @@ CEntity::PreRender(void)
+-				CPickups::DoPickUpEffects(this);
+-				GetMatrix().UpdateRW();
+-				UpdateRwFrame();
++				PreRenderPickup(this, CPickups::DoPickUpEffects);
+@@ -332 +346 @@ CEntity::PreRender(void)
+-			float flicker = (CGeneral::GetRandomNumber() & 0xF)/(float)0x10;
++			float flicker = (CTimer::VisualRandom(uint32(m_randomSeed) ^ 0x4D495301u) & 0xF)/(float)0x10;
+@@ -625 +639 @@ CEntity::ModifyMatrixForTreeInWind(void)
+-		t = m_randomSeed + 16*CTimer::GetTimeInMilliseconds();
++		t = m_randomSeed + 16*CTimer::GetRenderTimeInMilliseconds();
+@@ -632 +646 @@ CEntity::ModifyMatrixForTreeInWind(void)
+-		t = (uintptr)this + CTimer::GetTimeInMilliseconds();
++		t = (uintptr)this + CTimer::GetRenderTimeInMilliseconds();
+@@ -637 +651 @@ CEntity::ModifyMatrixForTreeInWind(void)
+-		t = (uintptr)this + CTimer::GetTimeInMilliseconds();
++		t = (uintptr)this + CTimer::GetRenderTimeInMilliseconds();
+@@ -675 +689 @@ CEntity::ModifyMatrixForBannerInWind(void)
+-	t = ((int)(GetMatrix().GetPosition().x + GetMatrix().GetPosition().y) << 10) + 16*CTimer::GetTimeInMilliseconds();
++	t = ((int)(GetMatrix().GetPosition().x + GetMatrix().GetPosition().y) << 10) + 16*CTimer::GetRenderTimeInMilliseconds();
+diff --git a/src/extras/custompipes.cpp b/src/extras/custompipes.cpp
+index 092b3e2336273a7b5d3e0c9a2fb5e9e52aeb7fd7..c34365aaff27cdfd3e2b1f0a7efccbb074396d40 100644
+--- a/src/extras/custompipes.cpp
++++ b/src/extras/custompipes.cpp
+@@ -505 +505 @@ CustomPipeRegister(void)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+diff --git a/src/extras/custompipes_gl.cpp b/src/extras/custompipes_gl.cpp
+index 2b28cb526f3ee87c6f23c55fe8284460ebc5adca..df38e497934a43df0efc1157db41b1dbc4a26369 100644
+--- a/src/extras/custompipes_gl.cpp
++++ b/src/extras/custompipes_gl.cpp
+@@ -3 +3 @@
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+diff --git a/src/extras/postfx.cpp b/src/extras/postfx.cpp
+index 425a22d444d433b55e0ad525289561fa93a0bb3c..39350e685a3fcf89140dc24a822a46a3daa99327 100644
+--- a/src/extras/postfx.cpp
++++ b/src/extras/postfx.cpp
+@@ -14,0 +15 @@
++#include "Timer.h"
+@@ -30 +31 @@ void *contrast_PS;
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -41 +42 @@ CPostFX::InitOnce(void)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -153 +154 @@ CPostFX::Open(RwCamera *cam)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -197 +198 @@ CPostFX::Close(void)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -285 +286 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -302 +303 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -312 +313 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+-#ifdef RW_OPENGL
++#if defined(RW_OPENGL) || defined(RW_VULKAN)
+@@ -466,4 +467,7 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
+-		RwRasterPushContext(pFrontBuffer);
+-		RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
+-		RwRasterPopContext();
+-		bJustInitialised = false;
++		// Keep the temporal feedback buffer at game cadence, not display cadence.
++		if(bJustInitialised || CTimer::GetRenderTicks()){
++			RwRasterPushContext(pFrontBuffer);
++			RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
++			RwRasterPopContext();
++			bJustInitialised = false;
++		}
+diff --git a/src/extras/screendroplets.cpp b/src/extras/screendroplets.cpp
+index cc86808fe97bb066bab173ffe14bac3a9e1b8b8f..e44823ca3a03ed318be900c89378b2cb40d2439e 100644
+--- a/src/extras/screendroplets.cpp
++++ b/src/extras/screendroplets.cpp
+@@ -708 +708,24 @@ RenderIndexedPrimitive_UV2(RwPrimitiveType primType, Im2DVertexUV2 *vertices, Rw
+-#ifdef RW_GL3
++#if defined RW_GL3 && defined RW_VULKAN
++// librw's Vulkan backend streams the vertices itself
++static rw::gl3::AttribDesc im2d_UV2_attribDesc[4] = {
++	{ rw::gl3::ATTRIB_POS,        rw::gl3::ATTRIBTYPE_FLOAT, false, 4,
++		sizeof(Im2DVertexUV2), 0 },
++	{ rw::gl3::ATTRIB_COLOR,      rw::gl3::ATTRIBTYPE_UBYTE, true,  4,
++		sizeof(Im2DVertexUV2), offsetof(Im2DVertexUV2, r) },
++	{ rw::gl3::ATTRIB_TEXCOORDS0, rw::gl3::ATTRIBTYPE_FLOAT, false, 2,
++		sizeof(Im2DVertexUV2), offsetof(Im2DVertexUV2, u) },
++	{ rw::gl3::ATTRIB_TEXCOORDS1, rw::gl3::ATTRIBTYPE_FLOAT, false, 2,
++		sizeof(Im2DVertexUV2), offsetof(Im2DVertexUV2, u2) }
++};
++
++void openim2d_uv2(void) {}
++void closeim2d_uv2(void) {}
++
++void
++RenderIndexedPrimitive_UV2(RwPrimitiveType primType, Im2DVertexUV2 *vertices, RwInt32 numVertices, RwImVertexIndex *indices, RwInt32 numIndices)
++{
++	assert(rw::gl3::im2dOverrideShader);
++	rw::gl3::im2DRenderIndexedPrimitiveCustom((rw::PrimitiveType)primType, im2d_UV2_attribDesc, 4,
++		vertices, numVertices, indices, numIndices);
++}
++#elif defined RW_GL3
+diff --git a/src/modelinfo/SimpleModelInfo.cpp b/src/modelinfo/SimpleModelInfo.cpp
+index 9fc0dd6e4baab67fd4fcce39822f505f4993e7eb..9caff0317f48eb2aa7c584131c061576dffdaa71 100644
+--- a/src/modelinfo/SimpleModelInfo.cpp
++++ b/src/modelinfo/SimpleModelInfo.cpp
+@@ -6,0 +7 @@
++#include "Timer.h"
+@@ -94,0 +96,2 @@ CSimpleModelInfo::IncreaseAlpha(void)
++	// Fade in at game cadence, not once per displayed frame.
++	if(!CTimer::GetRenderTicks()) return;
+diff --git a/src/renderer/Antennas.cpp b/src/renderer/Antennas.cpp
+index 5e30aca2acba0c6208bc39562765b6b20c8a9732..7ebc2c4149412cd303651dcfd0fc464539bcb002 100644
+--- a/src/renderer/Antennas.cpp
++++ b/src/renderer/Antennas.cpp
+@@ -4,0 +5,3 @@
++#ifdef RE3_FIXED30
++#include "Timer.h"
++#endif
+@@ -57,0 +61,3 @@ CAntennas::RegisterOne(uint32 id, CVector dir, CVector position, float length)
++#ifdef RE3_FIXED30
++				aAntennas[i].prev[j] = aAntennas[i].pos[j];
++#endif
+@@ -78,0 +85,10 @@ CAntennas::Render(void)
++		const CVector *pos = aAntennas[i].pos;
++#ifdef RE3_FIXED30
++		CVector shown[6];
++		if(CTimer::IsFixedRender()){
++			for(j = 0; j < 6; j++)
++				shown[j] = aAntennas[i].prev[j] + (pos[j] - aAntennas[i].prev[j])*CTimer::Presentation().alpha;
++			pos = shown;
++		}
++#endif
++
+@@ -88,3 +104,3 @@ CAntennas::Render(void)
+-				aAntennas[i].pos[j].x,
+-				aAntennas[i].pos[j].y,
+-				aAntennas[i].pos[j].z);
++				pos[j].x,
++				pos[j].y,
++				pos[j].z);
+@@ -93,3 +109,3 @@ CAntennas::Render(void)
+-				aAntennas[i].pos[j+1].x,
+-				aAntennas[i].pos[j+1].y,
+-				aAntennas[i].pos[j+1].z);
++				pos[j+1].x,
++				pos[j+1].y,
++				pos[j+1].z);
+@@ -114,0 +131,4 @@ CAntenna::Update(CVector dir, CVector basepos)
++#ifdef RE3_FIXED30
++	for(i = 0; i < 6; i++)
++		prev[i] = pos[i];
++#endif
+diff --git a/src/renderer/Antennas.h b/src/renderer/Antennas.h
+index 47cb1dad37c72a1428de2cb5a04db09e143ccbe0..d54907a60c185c262c36b41316d56ca49b527c7a 100644
+--- a/src/renderer/Antennas.h
++++ b/src/renderer/Antennas.h
+@@ -11,0 +12,3 @@ public:
++#ifdef RE3_FIXED30
++	CVector prev[6];	// last tick, for presentation
++#endif
+diff --git a/src/renderer/Clouds.cpp b/src/renderer/Clouds.cpp
+index 957844a5dc438bde3d69f584cc20119bcfb6d5c3..2465e5689e82c758e90e55187cf38cb75a1abd57 100644
+--- a/src/renderer/Clouds.cpp
++++ b/src/renderer/Clouds.cpp
+@@ -139,0 +140,4 @@ CClouds::Render(void)
++#ifdef RE3_FIXED30
++	// The sky follows the presented camera, or it would jitter at the tick rate.
++	if(CTimer::IsFixedRender()) campos = RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos;
++#endif
+diff --git a/src/renderer/Coronas.cpp b/src/renderer/Coronas.cpp
+index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..afd4c2c37bbad044af0b539959d4d7324739ecd7 100644
+--- a/src/renderer/Coronas.cpp
++++ b/src/renderer/Coronas.cpp
+@@ -5,0 +6,3 @@
++#ifdef RE3_FIXED30
++#include "Object.h"
++#endif
+@@ -249,9 +252 @@ CCoronas::Render(void)
+-		for(j = 5; j > 0; j--){
+-			aCoronas[i].prevX[j] = aCoronas[i].prevX[j-1];
+-			aCoronas[i].prevY[j] = aCoronas[i].prevY[j-1];
+-			aCoronas[i].prevRed[j] = aCoronas[i].prevRed[j-1];
+-			aCoronas[i].prevGreen[j] = aCoronas[i].prevGreen[j-1];
+-			aCoronas[i].prevBlue[j] = aCoronas[i].prevBlue[j-1];
+-			aCoronas[i].hasValue[j] = aCoronas[i].hasValue[j-1];
+-		}
+-		aCoronas[i].hasValue[0] = false;
++		aCoronas[i].BeginStreakDraw(CTimer::GetRenderTicks());
+@@ -265 +260,7 @@ CCoronas::Render(void)
+-		if(!CSprite::CalcScreenCoors(aCoronas[i].coors, &spriteCoors, &spritew, &spriteh, true)){
++		CVector coors = aCoronas[i].coors;
++#ifdef RE3_FIXED30
++		// The sun was placed around the tick camera. Keep it fixed in the presented sky.
++		if(CTimer::IsFixedRender() && (aCoronas[i].id == SUN_CORE || aCoronas[i].id == SUN_CORONA))
++			coors = CTimeCycle::GetSunDirection()*150.0f + CVector(RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos);
++#endif
++		if(!CSprite::CalcScreenCoors(coors, &spriteCoors, &spritew, &spriteh, true)){
+@@ -532 +533 @@ CCoronas::DoSunAndMoon(void)
+-		float size = ((CGeneral::GetRandomNumber()&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
++		float size = ((CTimer::VisualRandom(0x434F5200u)&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
+@@ -603,2 +604,9 @@ CEntity::ProcessLightsForEntity(void)
+-	if(bRenderDamaged || !bIsVisible || GetUp().z < 0.96f)
+-		return;
++	if(bRenderDamaged || !bIsVisible) return;
++	CMatrix pose(GetMatrix());
++#ifdef RE3_FIXED30
++	if(CTimer::IsFixedRender() && IsObject() && m_rwObject){
++		RwFrame *root = rwObjectGetParent(m_rwObject);
++		if(root) pose.Attach(RwFrameGetMatrix(root));
++	}
++#endif
++	if(pose.GetUp().z < 0.96f) return;
+@@ -617 +625 @@ CEntity::ProcessLightsForEntity(void)
+-		pos = GetMatrix() * effect->pos;
++		pos = pose * effect->pos;
+diff --git a/src/renderer/Coronas.h b/src/renderer/Coronas.h
+index 46eb4315f10076e99d4d9c308f8af23453588c9f..206a7d66f06f8953f332d4028f70d7d324f53b85 100644
+--- a/src/renderer/Coronas.h
++++ b/src/renderer/Coronas.h
+@@ -38,0 +39,18 @@ struct CRegisteredCorona
++	void BeginStreakDraw(unsigned ticks)
++	{
++		// No projection exists for skipped draws. Hold the last sample there.
++		if(ticks){
++			for(unsigned j = ARRAY_SIZE(hasValue) - 1; j > 0; --j){
++				unsigned src = j > ticks ? j - ticks : 0;
++				prevX[j] = prevX[src];
++				prevY[j] = prevY[src];
++				prevRed[j] = prevRed[src];
++				prevGreen[j] = prevGreen[src];
++				prevBlue[j] = prevBlue[src];
++				hasValue[j] = hasValue[src];
++			}
++		}
++		// Refresh the head even when no simulation tick elapsed.
++		hasValue[0] = false;
++	}
++
+diff --git a/src/renderer/Hud.cpp b/src/renderer/Hud.cpp
+index bba8c5255b51856e3c8649b92992d9a7b3af9679..818a30ade3445e98f23b1bd1af9f900f07214753 100644
+--- a/src/renderer/Hud.cpp
++++ b/src/renderer/Hud.cpp
+@@ -909 +909 @@ void CHud::Draw()
+-					if (++TimerFlashTimer > 50)
++					if ((TimerFlashTimer += CTimer::GetRenderTicks()) > 50)
+@@ -946 +946 @@ void CHud::Draw()
+-					if (++CounterFlashTimer > 50)
++					if ((CounterFlashTimer += CTimer::GetRenderTicks()) > 50)
+@@ -1541,2 +1541,4 @@ void CHud::DrawAfterFade()
+-					fStep = Min(40.0f, OddJob2XOffset / 6.0f);
+-					OddJob2XOffset = OddJob2XOffset - fStep;
++					for(unsigned n = CTimer::GetRenderTicks(); n && OddJob2XOffset > 2.0f; n--){
++						fStep = Min(40.0f, OddJob2XOffset / 6.0f);
++						OddJob2XOffset -= fStep;
++					}
+@@ -1552,3 +1554,4 @@ void CHud::DrawAfterFade()
+-				fStep = Max(30.0f, OddJob2XOffset / 5.0f);
+-
+-				OddJob2XOffset = OddJob2XOffset - fStep;
++				for(unsigned n = CTimer::GetRenderTicks(); n; n--){
++					fStep = Max(30.0f, OddJob2XOffset / 5.0f);
++					OddJob2XOffset -= fStep;
++				}
+diff --git a/src/renderer/MBlur.cpp b/src/renderer/MBlur.cpp
+index 8e5fba2a2238b16f024548be8379a21260fad8f3..4b0473ba69383a571c4a42742bb495608d7315ad 100644
+--- a/src/renderer/MBlur.cpp
++++ b/src/renderer/MBlur.cpp
+@@ -4,0 +5 @@
++#include "Timer.h"
+@@ -218,0 +220,2 @@ CMBlur::MotionBlurRender(RwCamera *cam, uint32 red, uint32 green, uint32 blue, u
++		// Temporal feedback runs at game cadence, not display cadence.
++		bool refresh = ms_bJustInitialised || CTimer::GetRenderTicks();
+@@ -225,3 +228,5 @@ CMBlur::MotionBlurRender(RwCamera *cam, uint32 red, uint32 green, uint32 blue, u
+-		RwRasterPushContext(pFrontBuffer);
+-		RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
+-		RwRasterPopContext();
++		if(refresh){
++			RwRasterPushContext(pFrontBuffer);
++			RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
++			RwRasterPopContext();
++		}
+diff --git a/src/renderer/Particle.cpp b/src/renderer/Particle.cpp
+index 76ddde5017b5ea70c83a34d7eb756864e722355f..c576bdee061bda0a1f76a92f4ceabb29dce79939 100644
+--- a/src/renderer/Particle.cpp
++++ b/src/renderer/Particle.cpp
+@@ -153,0 +154,8 @@ CParticle gParticleArray[MAX_PARTICLES_ON_SCREEN];
++#ifdef RE3_FIXED30
++struct ParticlePresentation {
++	CVector previous;
++	float trail, rotation;
++};
++static ParticlePresentation displayParticles[MAX_PARTICLES_ON_SCREEN];
++#endif
++
+@@ -811 +819 @@ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVe
+-	if ( CTimer::GetIsPaused() )
++	if ( CTimer::GetIsPaused() || !CTimer::GetRenderTicks() )
+@@ -1032,0 +1041,6 @@ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVe
++#ifdef RE3_FIXED30
++	// Re-seed recycled slots before linking them into the active list.
++	auto &view = displayParticles[pParticle - gParticleArray];
++	view.previous = pParticle->m_vecPosition;
++	view.trail = view.rotation = 0.0f;
++#endif
+@@ -1071,0 +1086,3 @@ void CParticle::Update()
++#ifdef RE3_FIXED30
++			displayParticles[particle - gParticleArray].previous = particle->m_vecPosition;
++#endif
+@@ -1614 +1631,7 @@ void CParticle::Render()
+-				if ( CSprite::CalcScreenCoors(particle->m_vecPosition, &coors, &w, &h, true) )
++				CVector position = particle->m_vecPosition;
++#ifdef RE3_FIXED30
++				auto &view = displayParticles[particle - gParticleArray];
++				if(CTimer::IsFixedRender())
++					position = view.previous + (position - view.previous) * CTimer::Presentation().alpha;
++#endif
++				if ( CSprite::CalcScreenCoors(position, &coors, &w, &h, true) )
+@@ -1637,0 +1661,8 @@ void CParticle::Render()
++#ifdef RE3_FIXED30
++							if ( !CTimer::GetRenderTicks() )
++							{
++								fTrailLength = view.trail;
++								fRotation = view.rotation;
++							}
++							else
++#endif
+@@ -1655 +1686 @@ void CParticle::Render()
+-								float fRot = Asin(vecDist.x / fDist);
++								float fRot = fDist > 0.0f ? Asin(Clamp(vecDist.x / fDist, -1.0f, 1.0f)) : 0.0f;
+@@ -1669 +1700 @@ void CParticle::Render()
+-								float fNewTrailLength = fSpeed * CTimer::GetTimeStep() * w * 2.0f;
++								float fNewTrailLength = fSpeed * CTimer::GetEmissionStep() * w * 2.0f;
+@@ -1686 +1717,8 @@ void CParticle::Render()
+-							particle->m_vecScreenPosition = coors;
++							if ( CTimer::GetRenderTicks() )
++							{
++#ifdef RE3_FIXED30
++								view.trail = fTrailLength;
++								view.rotation = fRotation;
++#endif
++								particle->m_vecScreenPosition = coors;
++							}
+@@ -1690 +1728 @@ void CParticle::Render()
+-							CVector vecPrevPos = particle->m_vecPosition - particle->m_vecVelocity;
++							CVector vecPrevPos = position - particle->m_vecVelocity;
+@@ -1706 +1744 @@ void CParticle::Render()
+-								float fRot = Asin(vecDist.x / fDist);
++								float fRot = fDist > 0.0f ? Asin(Clamp(vecDist.x / fDist, -1.0f, 1.0f)) : 0.0f;
+diff --git a/src/renderer/Shadows.cpp b/src/renderer/Shadows.cpp
+index 3884d3bba58b2b0d53d28e8f9aba6fac1339d7cd..aa5f12c46a22a396a1a4889b23ce28c046e60867 100644
+--- a/src/renderer/Shadows.cpp
++++ b/src/renderer/Shadows.cpp
+@@ -452,0 +453,13 @@ CShadows::StoreShadowToBeRendered(uint8 ShadowType, RwTexture *pTexture, CVector
++// Use the presented transform without changing collision or world-sector state.
++static CMatrix
++ShadowTransform(CEntity *entity)
++{
++#ifdef RE3_FIXED30
++	if(CTimer::IsFixedRender() && entity->m_rwObject){
++		RwFrame *frame = rwObjectGetParent(entity->m_rwObject);
++		if(frame) return CMatrix(RwFrameGetMatrix(frame));
++	}
++#endif
++	return entity->GetMatrix();
++}
++
+@@ -460 +473,2 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
+-		CVector CarPos = pCar->GetPosition();
++		CMatrix transform = ShadowTransform(pCar);
++		CVector CarPos = transform.GetPosition();
+@@ -492,2 +506,2 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
+-			CarPos.x -= pCar->GetForward().x * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
+-			CarPos.y -= pCar->GetForward().y * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
++			CarPos.x -= transform.GetForward().x * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
++			CarPos.y -= transform.GetForward().y * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
+@@ -495 +509 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
+-			if ( pCar->GetUp().z > 0.0f )
++			if ( transform.GetUp().z > 0.0f )
+@@ -498,4 +512,4 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
+-					pCar->GetForward().x * (fVehicleHeight / 2),
+-					pCar->GetForward().y * (fVehicleHeight / 2),
+-					pCar->GetRight().x   * (fVehicleWidth  / 2),
+-					pCar->GetRight().y   * (fVehicleWidth  / 2),
++					transform.GetForward().x * (fVehicleHeight / 2),
++					transform.GetForward().y * (fVehicleHeight / 2),
++					transform.GetRight().x   * (fVehicleWidth  / 2),
++					transform.GetRight().y   * (fVehicleWidth  / 2),
+@@ -508,4 +522,4 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
+-					pCar->GetForward().x * (fVehicleHeight / 2),
+-					pCar->GetForward().y * (fVehicleHeight / 2),
+-					-pCar->GetRight().x  * (fVehicleWidth  / 2),
+-					-pCar->GetRight().y  * (fVehicleWidth  / 2),
++					transform.GetForward().x * (fVehicleHeight / 2),
++					transform.GetForward().y * (fVehicleHeight / 2),
++					-transform.GetRight().x  * (fVehicleWidth  / 2),
++					-transform.GetRight().y  * (fVehicleWidth  / 2),
+@@ -588 +602 @@ CShadows::StoreShadowForPedObject(CEntity *pPedObject, float fDisplacementX, flo
+-	CVector PedPos = pPedObject->GetPosition();
++	CVector PedPos = ShadowTransform(pPedObject).GetPosition();
+@@ -1637,0 +1652 @@ CShadows::RenderExtraPlayerShadows(void)
++		CMatrix transform = ShadowTransform(FindPlayerEntity());
+@@ -1649 +1664 @@ CShadows::RenderExtraPlayerShadows(void)
+-						CVector vecLight = CPointLights::aLights[i].coors - FindPlayerCoors();
++						CVector vecLight = CPointLights::aLights[i].coors - transform.GetPosition();
+@@ -1677 +1692 @@ CShadows::RenderExtraPlayerShadows(void)
+-							CVector shadowPos = FindPlayerCoors();
++							CVector shadowPos = transform.GetPosition();
+@@ -1705 +1720 @@ CShadows::RenderExtraPlayerShadows(void)
+-						CVector vecLight = CPointLights::aLights[i].coors - FindPlayerCoors();
++						CVector vecLight = CPointLights::aLights[i].coors - transform.GetPosition();
+@@ -1726 +1741 @@ CShadows::RenderExtraPlayerShadows(void)
+-							CVector shadowPos = pCar->GetPosition();
++							CVector shadowPos = transform.GetPosition();
+@@ -1735 +1750 @@ CShadows::RenderExtraPlayerShadows(void)
+-											* pCar->GetForward().x;
++											* transform.GetForward().x;
+@@ -1738 +1753 @@ CShadows::RenderExtraPlayerShadows(void)
+-											* pCar->GetForward().y;
++											* transform.GetForward().y;
+@@ -1740 +1755 @@ CShadows::RenderExtraPlayerShadows(void)
+-							if ( pCar->GetUp().z > 0.0f )
++							if ( transform.GetUp().z > 0.0f )
+@@ -1743,4 +1758,4 @@ CShadows::RenderExtraPlayerShadows(void)
+-									pCar->GetForward().x * (fVehicleHeight/2),
+-									pCar->GetForward().y * (fVehicleHeight/2),
+-									pCar->GetRight().x   * (fVehicleWidth/3),
+-									pCar->GetRight().y   * (fVehicleWidth/3),
++									transform.GetForward().x * (fVehicleHeight/2),
++									transform.GetForward().y * (fVehicleHeight/2),
++									transform.GetRight().x   * (fVehicleWidth/3),
++									transform.GetRight().y   * (fVehicleWidth/3),
+@@ -1753,4 +1768,4 @@ CShadows::RenderExtraPlayerShadows(void)
+-									pCar->GetForward().x * (fVehicleHeight/2),
+-									pCar->GetForward().y * (fVehicleHeight/2),
+-									-pCar->GetRight().x  * (fVehicleWidth/2),
+-									-pCar->GetRight().y  * (fVehicleWidth/2),
++									transform.GetForward().x * (fVehicleHeight/2),
++									transform.GetForward().y * (fVehicleHeight/2),
++									-transform.GetRight().x  * (fVehicleWidth/2),
++									-transform.GetRight().y  * (fVehicleWidth/2),
+diff --git a/src/renderer/SpecialFX.cpp b/src/renderer/SpecialFX.cpp
+index 6d96d21a28e4d0f6bff2bce476bba7a3dea27178..fe1c43a72183c58519fb83f010c2e3e72dc20890 100644
+--- a/src/renderer/SpecialFX.cpp
++++ b/src/renderer/SpecialFX.cpp
+@@ -456,0 +457,11 @@ RpClump* C3dMarkers::m_pRpClumpArray[NUMMARKERTYPES];
++#ifdef RE3_FIXED30
++static FixedMarkerState markerState[NUM3DMARKERS];
++
++void
++C3dMarkers::BeginFixedTick(bool first)
++{
++	for(int i = 0; i < NUM3DMARKERS; ++i)
++		m_aMarkerArray[i].m_bIsUsed = markerState[i].beginTick(m_aMarkerArray[i].m_bIsUsed, first);
++}
++#endif
++
+@@ -459,0 +471,4 @@ C3dMarkers::Init()
++#ifdef RE3_FIXED30
++	for(int i = 0; i < NUM3DMARKERS; i++)
++		markerState[i] = {};
++#endif
+@@ -508 +523,6 @@ C3dMarkers::Render()
+-		if (m_aMarkerArray[i].m_bIsUsed) {
++#ifdef RE3_FIXED30
++		const bool used = markerState[i].draw(m_aMarkerArray[i].m_bIsUsed, CTimer::GetRenderTicks());
++#else
++		const bool used = m_aMarkerArray[i].m_bIsUsed;
++#endif
++		if (used) {
+@@ -580 +600 @@ C3dMarkers::PlaceMarker(uint32 identifier, uint16 type, CVector &pos, float size
+-		float someSin = Sin(TWOPI * (float)((pMarker->m_nPulsePeriod - 1) & (CTimer::GetTimeInMilliseconds() - pMarker->m_nStartTime)) / (float)pMarker->m_nPulsePeriod);
++		float someSin = Sin(TWOPI * (float)((pMarker->m_nPulsePeriod - 1) & (CTimer::GetRenderTimeInMilliseconds() - pMarker->m_nStartTime)) / (float)pMarker->m_nPulsePeriod);
+@@ -738 +758 @@ CBrightLights::Render(void)
+-		float flicker = (CGeneral::GetRandomNumber()&0xFF) * 0.2f;
++		float flicker = (CTimer::VisualRandom(0x42524900u + uint32(i))&0xFF) * 0.2f;
+diff --git a/src/renderer/SpecialFX.h b/src/renderer/SpecialFX.h
+index 2d9f18b13be5671bb0fa722acf3a22734b6716a8..b65e6e40de435f22ad0ff0826f40e1aaf70b497e 100644
+--- a/src/renderer/SpecialFX.h
++++ b/src/renderer/SpecialFX.h
+@@ -95,0 +96,19 @@ public:
++#ifdef RE3_FIXED30
++struct FixedMarkerState
++{
++	bool pending, displayed;
++
++	// HUD markers are queued after the previous draw, not by the game tick.
++	bool beginTick(bool used, bool first)
++	{
++		if(first) pending = used;
++		return pending;
++	}
++	bool draw(bool used, unsigned ticks)
++	{
++		displayed = used || (!ticks && displayed);
++		return displayed;
++	}
++};
++#endif
++
+@@ -98,0 +118,3 @@ public:
++#ifdef RE3_FIXED30
++	static void BeginFixedTick(bool first);
++#endif
+diff --git a/src/renderer/WaterLevel.cpp b/src/renderer/WaterLevel.cpp
+index 7001c0cf5cfe9e9f7d6b053ab13dec779c1c6d70..647ff9385e7e04712f1fefdde252bb4f3334d491 100644
+--- a/src/renderer/WaterLevel.cpp
++++ b/src/renderer/WaterLevel.cpp
+@@ -545 +545 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
+-	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
++	float fAngle = (CTimer::GetRenderTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
+@@ -1242 +1242 @@ CWaterLevel::RenderOneWavySector(float fX, float fY, float fZ, RwRGBA const &col
+-	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);	
++	float fAngle = (CTimer::GetRenderTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
+diff --git a/src/renderer/Weather.cpp b/src/renderer/Weather.cpp
+index e57d57d62a98cac3e71abaa6f1553bd448de86b1..492e33bafad6bd03d311131066cbf795598ed450 100644
+--- a/src/renderer/Weather.cpp
++++ b/src/renderer/Weather.cpp
+@@ -443,3 +443,5 @@ void RenderOneRainStreak(CVector pos, CVector unused, int intensity, bool scale,
+-		RandomTex = ((CGeneral::GetRandomNumber() & 255) - 128) * 0.01f;
+-		RandomTexX = (CGeneral::GetRandomNumber() & 127) * 0.01f;
+-		RandomTexY = (CGeneral::GetRandomNumber() & 127) * 0.01f;
++		// One sample per streak and tick. The vertex count identifies the streak.
++		uint32 salt = 0x5241494Eu + 4u * TempBufferVerticesStored;
++		RandomTex = (int32(CTimer::VisualRandom(salt) & 255) - 128) * 0.01f;
++		RandomTexX = (CTimer::VisualRandom(salt + 1u) & 127) * 0.01f;
++		RandomTexY = (CTimer::VisualRandom(salt + 2u) & 127) * 0.01f;
+@@ -472 +474,2 @@ void CWeather::RenderRainStreaks(void)
+-			float secondsElapsed = (CTimer::GetTimeInMilliseconds() - Streaks[i].timer) / 1024.0f;
++			// The presented time can still precede the tick that spawned the streak.
++			float secondsElapsed = Max(int32(CTimer::GetRenderTimeInMilliseconds() - Streaks[i].timer), 0) / 1024.0f;
+@@ -494 +497 @@ void CWeather::RenderRainStreaks(void)
+-		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0){
++		else if (CTimer::GetRenderTicks() && (CGeneral::GetRandomNumber() & 0xF00) == 0){
+diff --git a/src/rw/RwHelper.cpp b/src/rw/RwHelper.cpp
+index 3559372268e2b3b4f7d8c030c7814be1c491da7a..72ff35d7dc35dca826e580b8d072c1d350805a75 100644
+--- a/src/rw/RwHelper.cpp
++++ b/src/rw/RwHelper.cpp
+@@ -9,0 +10,3 @@
++#ifdef EXTENDED_COLOURFILTER
++#include "postfx.h"
++#endif
+@@ -412,0 +416,5 @@ CameraSize(RwCamera * camera, RwRect * rect,
++#ifdef LIBRW_SDL2
++				// The compositor's fullscreen drawable can differ from the requested mode.
++				r.w = origSize.w;
++				r.h = origSize.h;
++#else
+@@ -414,0 +423 @@ CameraSize(RwCamera * camera, RwRect * rect,
++#endif
+@@ -502,0 +512,3 @@ CameraSize(RwCamera * camera, RwRect * rect,
++#ifdef EXTENDED_COLOURFILTER
++			if(CPostFX::pFrontBuffer || CPostFX::pBackBuffer){
++#else
+@@ -503,0 +516 @@ CameraSize(RwCamera * camera, RwRect * rect,
++#endif
+diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
+index bf969bd5627bf413f3821c847b84104759d102a2..fb4038ede4387e25296d79ac5fee98b2f160e63c 100644
+--- a/src/skel/sdl2/sdl2.cpp
++++ b/src/skel/sdl2/sdl2.cpp
+@@ -16,0 +17,3 @@ long _dwOperatingSystemVersion;
++#ifdef RW_VULKAN
++#include <SDL_vulkan.h>
++#endif
+@@ -175 +178,4 @@ psMouseSetPos(RwV2d *pos)
+-	SDL_WarpMouseInWindow(PSGLOBAL(window), pos->x, pos->y);
++	int w, h;
++	SDL_GetWindowSize(PSGLOBAL(window), &w, &h);
++	if(w > 0 && h > 0 && RsGlobal.width > 0 && RsGlobal.height > 0)
++		SDL_WarpMouseInWindow(PSGLOBAL(window), pos->x * w / RsGlobal.width, pos->y * h / RsGlobal.height);
+@@ -1002,27 +1008,19 @@ void dummyHandler(int sig){
+-void resizeCB(int width, int height) {
+-	/*
+-	* Handle event to ensure window contents are displayed during re-size
+-	* as this can be disabled by the user, then if there is not enough
+-	* memory things don't work.
+-	*/
+-	/* redraw window */
+-
+-	if (RwInitialised && gGameState == GS_PLAYING_GAME)
+-	{
+-		RsEventHandler(rsIDLE, (void *)TRUE);
+-	}
+-
+-	if (RwInitialised && height > 0 && width > 0) {
+-		RwRect r;
+-
+-		// TODO fix artifacts of resizing with mouse
+-		RsGlobal.maximumHeight = height;
+-		RsGlobal.maximumWidth = width;
+-
+-		r.x = 0;
+-		r.y = 0;
+-		r.w = width;
+-		r.h = height;
+-
+-		RsEventHandler(rsCAMERASIZE, &r);
+-	}
++// Resize before rendering, never by recursively advancing the game from an event.
++static void syncDrawableSize(void)
++{
++	if(!RwInitialised || !Scene.camera || !PSGLOBAL(window))
++		return;
++	int w = 0, h = 0;
++#ifdef RW_VULKAN
++	SDL_Vulkan_GetDrawableSize(PSGLOBAL(window), &w, &h);
++#else
++	SDL_GL_GetDrawableSize(PSGLOBAL(window), &w, &h);
++#endif
++	if(w <= 0 || h <= 0 || (w == RsGlobal.width && h == RsGlobal.height))
++		return;
++	RwRect r = {0, 0, w, h};
++	RsEventHandler(rsCAMERASIZE, &r);
++	RsGlobal.maximumWidth = r.w;
++	RsGlobal.maximumHeight = r.h;
++	if(getenv("RW_VK_TRACE_SIZE"))
++		fprintf(stderr, "re3 drawable %dx%d, camera %dx%d\n", w, h, r.w, r.h);
+@@ -1180,5 +1178,5 @@ cursorCB(double xpos, double ypos) {
+-	// TODO remove?
+-	//int winw, winh;
+-	//SDL_GetWindowSize(PSGLOBAL(window), &winw, &winh);
+-	FrontEndMenuManager.m_nMouseTempPosX = xpos; // * (RsGlobal.maximumWidth / winw);
+-	FrontEndMenuManager.m_nMouseTempPosY = ypos; // * (RsGlobal.maximumHeight / winh);
++	int w, h;
++	SDL_GetWindowSize(PSGLOBAL(window), &w, &h);
++	if(w <= 0 || h <= 0) return;
++	FrontEndMenuManager.m_nMouseTempPosX = xpos * RsGlobal.width / w;
++	FrontEndMenuManager.m_nMouseTempPosY = ypos * RsGlobal.height / h;
+@@ -1297 +1295 @@ main(int argc, char *argv[])
+-		return 0;
++		return 1;
+@@ -1417,0 +1416 @@ main(int argc, char *argv[])
++			syncDrawableSize();
+diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
+index 417dd14008b73a62bbbd34624a5792ddb451e743..50e102ac48c1768da71a752bbf04697ed5463e79 100644
+--- a/src/vehicles/Automobile.cpp
++++ b/src/vehicles/Automobile.cpp
+@@ -1241,0 +1242,48 @@ CAutomobile::Teleport(CVector pos)
++void
++CAutomobile::AdvanceWheelRotation(void)
++{
++	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
++	CVector front = Multiply3x3(GetMatrix(), CVector(-Sin(m_fSteerAngle), Cos(m_fSteerAngle), 0.0f));
++	for(int i = 0; i < 4; i++){
++		bool isFront = i == CARWHEEL_FRONT_LEFT || i == CARWHEEL_FRONT_RIGHT;
++		if(m_aWheelTimer[i] > 0.0f){
++			CVector point = m_aWheelColPoints[i].point - GetPosition();
++			m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], isFront ? front : GetForward(), GetSpeed(point), 0.5f*mi->m_wheelScale);
++			m_aWheelRotation[i] += m_aWheelSpeed[i];
++		}
++	}
++}
++
++// Simple traffic has no suspension contacts. Synthesize them before wheel
++// integration, using the tick heights rather than a temporary draw sample.
++void
++CAutomobile::UpdateSimpleWheelContacts(void)
++{
++	if(GetStatus() != STATUS_SIMPLE || GetModelIndex() == MI_DODO ||
++	   GetModelIndex() == MI_RCBANDIT) return;
++	const int nodes[] = { CAR_WHEEL_LF, CAR_WHEEL_LB, CAR_WHEEL_RF, CAR_WHEEL_RB };
++	const int wheels[] = { CARWHEEL_FRONT_LEFT, CARWHEEL_REAR_LEFT, CARWHEEL_FRONT_RIGHT, CARWHEEL_REAR_RIGHT };
++	for(unsigned i = 0; i < ARRAY_SIZE(nodes); ++i){
++		RwFrame *frame = m_aCarNodes[nodes[i]];
++		if(!frame) continue;
++		int w = wheels[i];
++		CVector pos = RwFrameGetMatrix(frame)->pos;
++		pos.z = 1.5f*m_aWheelPosition[w];
++		m_aWheelColPoints[w].point = GetMatrix() * pos;
++		m_aWheelColPoints[w].surfaceB = SURFACE_DEFAULT;
++	}
++}
++
++void
++CAutomobile::AdvanceMovingParts(void)
++{
++	// FixedWorld advances once per simulation tick; legacy draws call this inline.
++	if(GetModelIndex() == MI_DODO){
++		if(m_aCarNodes[CAR_WINDSCREEN]){
++			m_fPropellerRotation += m_fGasPedal != 0.0f ? TWOPI/13.0f : TWOPI/26.0f;
++			if(m_fPropellerRotation > TWOPI)
++				m_fPropellerRotation -= TWOPI;
++		}
++	}
++}
++
+@@ -1245 +1292,0 @@ CAutomobile::PreRender(void)
+-	int i, j, n;
+@@ -1248 +1295,2 @@ CAutomobile::PreRender(void)
+-	if(GetModelIndex() == MI_RCBANDIT){
++	// Its segments are simulated on registration, so step them once per tick.
++	if(GetModelIndex() == MI_RCBANDIT && CTimer::GetRenderTicks()){
+@@ -1253 +1301,3 @@ CAutomobile::PreRender(void)
+-	float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward())*180.0f;
++	if(CTimer::GetRenderTicks()) EmitVehicleParticles(mi);
++	RenderVehicleParts(mi);
++}
+@@ -1254,0 +1305,5 @@ CAutomobile::PreRender(void)
++void
++CAutomobile::EmitVehicleParticles(CVehicleModelInfo *mi)
++{
++	int i, j, n;
++	float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward())*180.0f;
+@@ -1275,28 +1330,4 @@ CAutomobile::PreRender(void)
+-		if(GetStatus() == STATUS_SIMPLE){
+-			CMatrix mat;
+-			CVector pos;
+-
+-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RB]));
+-			pos = mat.GetPosition();
+-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_REAR_RIGHT];
+-			m_aWheelColPoints[CARWHEEL_REAR_RIGHT].point = GetMatrix() * pos;
+-			m_aWheelColPoints[CARWHEEL_REAR_RIGHT].surfaceB = SURFACE_DEFAULT;
+-
+-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LB]));
+-			pos = mat.GetPosition();
+-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_REAR_LEFT];
+-			m_aWheelColPoints[CARWHEEL_REAR_LEFT].point = GetMatrix() * pos;
+-			m_aWheelColPoints[CARWHEEL_REAR_LEFT].surfaceB = SURFACE_DEFAULT;
+-
+-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
+-			pos = mat.GetPosition();
+-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_FRONT_RIGHT];
+-			m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].point = GetMatrix() * pos;
+-			m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].surfaceB = SURFACE_DEFAULT;
+-
+-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LF]));
+-			pos = mat.GetPosition();
+-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_FRONT_LEFT];
+-			m_aWheelColPoints[CARWHEEL_FRONT_LEFT].point = GetMatrix() * pos;
+-			m_aWheelColPoints[CARWHEEL_FRONT_LEFT].surfaceB = SURFACE_DEFAULT;
+-		}
++#ifdef RE3_FIXED30
++		if(!CTimer::IsFixedRender())
++#endif
++			UpdateSimpleWheelContacts();
+@@ -1483,0 +1515 @@ CAutomobile::PreRender(void)
++}
+@@ -1484,0 +1517,10 @@ CAutomobile::PreRender(void)
++void
++CAutomobile::RenderVehicleParts(CVehicleModelInfo *mi)
++{
++	int i;
++	// Use the same presented pose for the body, lamps and ground projections.
++	CMatrix lights = GetRenderMatrix();
++	CVector eye = GetRenderEye();
++	const CVector &lightFwd = lights.GetForward();
++	const CVector &lightRight = lights.GetRight();
++	const CVector &lightUp = lights.GetUp();
+@@ -1549 +1591 @@ CAutomobile::PreRender(void)
+-			CVector pos = GetPosition();
++			CVector pos = lights.GetPosition();
+@@ -1557 +1599 @@ CAutomobile::PreRender(void)
+-				pos + GetUp()*2.0f, CVector(0.0f, 0.0f, 0.0f), 12.0f,
++				pos + lightUp*2.0f, CVector(0.0f, 0.0f, 0.0f), 12.0f,
+@@ -1560,2 +1602,2 @@ CAutomobile::PreRender(void)
+-			pos1 = GetMatrix() * pos1;
+-			pos2 = GetMatrix() * pos2;
++			pos1 = lights * pos1;
++			pos2 = lights * pos2;
+@@ -1594 +1636 @@ CAutomobile::PreRender(void)
+-			CVector pos = GetMatrix() * CVector(0.4f, 0.6f, 0.3f);
++			CVector pos = lights * CVector(0.4f, 0.6f, 0.3f);
+@@ -1596 +1638 @@ CAutomobile::PreRender(void)
+-			   DotProduct(GetForward(), GetPosition() - TheCamera.GetPosition()) < 0.0f)
++			   DotProduct(lightFwd, lights.GetPosition() - eye) < 0.0f)
+@@ -1612 +1654 @@ CAutomobile::PreRender(void)
+-			CVector pos = GetPosition() + GetUp()*0.95f;
++			CVector pos = lights.GetPosition() + lightUp*0.95f;
+@@ -1638 +1680 @@ CAutomobile::PreRender(void)
+-	if(shouldLightsBeOn != bLightsOn && GetStatus() != STATUS_WRECKED){
++	if(CTimer::GetRenderTicks() && shouldLightsBeOn != bLightsOn && GetStatus() != STATUS_WRECKED){
+@@ -1658 +1700 @@ CAutomobile::PreRender(void)
+-		CVector lookVector = GetPosition() - TheCamera.GetPosition();
++		CVector lookVector = lights.GetPosition() - eye;
+@@ -1667 +1709 @@ CAutomobile::PreRender(void)
+-		float behindness = DotProduct(lookVector, GetForward());
++		float behindness = DotProduct(lookVector, lightFwd);
+@@ -1676 +1718 @@ CAutomobile::PreRender(void)
+-		CVector lightR = GetMatrix() * headLightPos;
++		CVector lightR = lights * headLightPos;
+@@ -1678 +1720 @@ CAutomobile::PreRender(void)
+-		lightL -= GetRight()*2.0f*headLightPos.x;
++		lightL -= lightRight*2.0f*headLightPos.x;
+@@ -1759 +1801 @@ CAutomobile::PreRender(void)
+-			CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->FrontLights + BRIGHTLIGHT_FRONT);
++			CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->FrontLights + BRIGHTLIGHT_FRONT);
+@@ -1761 +1803 @@ CAutomobile::PreRender(void)
+-			CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->FrontLights + BRIGHTLIGHT_FRONT);
++			CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->FrontLights + BRIGHTLIGHT_FRONT);
+@@ -1766 +1808 @@ CAutomobile::PreRender(void)
+-		lightR = GetMatrix() * tailLightPos;
++		lightR = lights * tailLightPos;
+@@ -1768 +1810 @@ CAutomobile::PreRender(void)
+-		lightL -= GetRight()*2.0f*tailLightPos.x;
++		lightL -= lightRight*2.0f*tailLightPos.x;
+@@ -1831 +1873 @@ CAutomobile::PreRender(void)
+-			CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
++			CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
+@@ -1833 +1875 @@ CAutomobile::PreRender(void)
+-			CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
++			CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
+@@ -1837,2 +1879,2 @@ CAutomobile::PreRender(void)
+-			CVector pos = GetPosition();
+-			CVector2D fwd(GetForward());
++			CVector pos = lights.GetPosition();
++			CVector2D fwd(lightFwd);
+@@ -1859 +1901 @@ CAutomobile::PreRender(void)
+-				CPointLights::AddLight(CPointLights::LIGHT_DIRECTIONAL, GetPosition(), GetForward(),
++				CPointLights::AddLight(CPointLights::LIGHT_DIRECTIONAL, lights.GetPosition(), lightFwd,
+@@ -1863 +1905 @@ CAutomobile::PreRender(void)
+-			CVector pos = GetPosition() - 4.0f*GetForward();
++			CVector pos = lights.GetPosition() - 4.0f*lightFwd;
+@@ -1880 +1922 @@ CAutomobile::PreRender(void)
+-		CVector lightR = GetMatrix() * lightPos;
++		CVector lightR = lights * lightPos;
+@@ -1882 +1924 @@ CAutomobile::PreRender(void)
+-		lightL -= GetRight()*2.0f*lightPos.x;
++		lightL -= lightRight*2.0f*lightPos.x;
+@@ -1885 +1927 @@ CAutomobile::PreRender(void)
+-			CVector lookVector = GetPosition() - TheCamera.GetPosition();
++			CVector lookVector = lights.GetPosition() - eye;
+@@ -1887 +1929 @@ CAutomobile::PreRender(void)
+-			float behindness = DotProduct(lookVector, GetForward());
++			float behindness = DotProduct(lookVector, lightFwd);
+@@ -1902 +1944 @@ CAutomobile::PreRender(void)
+-						CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_FRONT);
++						CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_FRONT);
+@@ -1904 +1946 @@ CAutomobile::PreRender(void)
+-						CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_FRONT);
++						CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_FRONT);
+@@ -1918 +1960 @@ CAutomobile::PreRender(void)
+-						CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
++						CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
+@@ -1920 +1962 @@ CAutomobile::PreRender(void)
+-						CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
++						CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
+@@ -1944 +1985,0 @@ CAutomobile::Render(void)
+-	int i;
+@@ -1960,15 +2001,4 @@ CAutomobile::Render(void)
+-	CVector contactPoints[4];	// relative to model
+-	CVector contactSpeeds[4];	// speed at contact points
+-	CVector frontWheelFwd = Multiply3x3(GetMatrix(), CVector(-Sin(m_fSteerAngle), Cos(m_fSteerAngle), 0.0f));
+-	CVector rearWheelFwd = GetForward();
+-	for(i = 0; i < 4; i++){
+-		if (m_aWheelTimer[i] > 0.0f) {
+-			contactPoints[i] = m_aWheelColPoints[i].point - GetPosition();
+-			contactSpeeds[i] = GetSpeed(contactPoints[i]);
+-			if (i == CARWHEEL_FRONT_LEFT || i == CARWHEEL_FRONT_RIGHT)
+-				m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], frontWheelFwd, contactSpeeds[i], 0.5f*mi->m_wheelScale);
+-			else
+-				m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], rearWheelFwd, contactSpeeds[i], 0.5f*mi->m_wheelScale);
+-			m_aWheelRotation[i] += m_aWheelSpeed[i];
+-		}
+-	}
++#ifdef RE3_FIXED30
++	if(!CTimer::IsFixedRender())
++#endif
++		AdvanceWheelRotation();
+@@ -2064,3 +2094,4 @@ CAutomobile::Render(void)
+-			m_fPropellerRotation += m_fGasPedal != 0.0f ? TWOPI/13.0f : TWOPI/26.0f;
+-			if(m_fPropellerRotation > TWOPI)
+-				m_fPropellerRotation -= TWOPI;
++#ifdef RE3_FIXED30
++			if(!CTimer::IsFixedRender())
++#endif
++				AdvanceMovingParts();
+@@ -4344,0 +4376,6 @@ CAutomobile::ProcessSwingingDoor(int32 component, eDoors door)
++#ifdef RE3_FIXED30
++	// FixedWorld advances side doors, bonnet and boot once per tick before pose capture.
++	if(CTimer::IsFixedRender() &&
++	   ((door >= DOOR_FRONT_LEFT && door <= DOOR_REAR_RIGHT) || door == DOOR_BONNET || door == DOOR_BOOT))
++		return;
++#endif
+diff --git a/src/vehicles/Automobile.h b/src/vehicles/Automobile.h
+index a5bee2267b4f7eda39e2ba2bc74ac07439051415..23efd107bb66df3a083e17ad928f5bc987933f85 100644
+--- a/src/vehicles/Automobile.h
++++ b/src/vehicles/Automobile.h
+@@ -118,0 +119,5 @@ public:
++	void AdvanceWheelRotation(void);
++	void AdvanceMovingParts(void);
++	void UpdateSimpleWheelContacts(void);
++	void EmitVehicleParticles(class CVehicleModelInfo *mi);
++	void RenderVehicleParts(class CVehicleModelInfo *mi);
+diff --git a/src/vehicles/Boat.cpp b/src/vehicles/Boat.cpp
+index 65cdd8c6aeb87843cb840632a90b1bb9406b317c..cf587179ad08438897fec8504127ff0cb278b872 100644
+--- a/src/vehicles/Boat.cpp
++++ b/src/vehicles/Boat.cpp
+@@ -720 +720,5 @@ CBoat::Render()
+-	m_fMovingRotation += 0.05f;
++#ifdef RE3_FIXED30
++	// FixedWorld turns it once per tick.
++	if(!CTimer::IsFixedRender())
++#endif
++		m_fMovingRotation += 0.05f;
+diff --git a/src/vehicles/Cranes.cpp b/src/vehicles/Cranes.cpp
+index db9d2e0089a64db25acf940d430c54fcf3fc7b6a..5783dbf47d58f4a3b7ccf5adb5774956f73faa04 100644
+--- a/src/vehicles/Cranes.cpp
++++ b/src/vehicles/Cranes.cpp
+@@ -14,0 +15 @@
++#include "FixedWorld.h"
+@@ -384,0 +386 @@ void CCrane::Update(void)
++	TRACK_MOVED_ENTITY(m_pCraneEntity);
+@@ -599,0 +602 @@ void CCrane::SetHookMatrix()
++	TRACK_MOVED_ENTITY(m_pHook);
+diff --git a/src/vehicles/Heli.cpp b/src/vehicles/Heli.cpp
+index 6e302e0115f91e749dbe6a0cd5af844130488eba..7d946c159f2e83df929bd49353eac232bc6747ff 100644
+--- a/src/vehicles/Heli.cpp
++++ b/src/vehicles/Heli.cpp
+@@ -562,0 +563,3 @@ CHeli::PreRender(void)
++	// Ground probes and dust only, all of it simulation state.
++	if(!CTimer::GetRenderTicks()) return;
++
+@@ -631,3 +634,8 @@ CHeli::Render(void)
+-	m_fRotorRotation += 3.14f/6.5f;
+-	if(m_fRotorRotation > 6.28f)
+-		m_fRotorRotation -= 6.28f;
++#ifdef RE3_FIXED30
++	if(!CTimer::IsFixedRender())
++#endif
++	{
++		m_fRotorRotation += 3.14f/6.5f;
++		if(m_fRotorRotation > 6.28f)
++			m_fRotorRotation -= 6.28f;
++	}
+@@ -647 +655,2 @@ CHeli::PreRenderAlways(void)
+-	CVector shadowPos(m_fSearchLightX, m_fSearchLightY, GetPosition().z);
++	CMatrix body = GetRenderMatrix();
++	CVector shadowPos(m_fSearchLightX, m_fSearchLightY, body.GetPosition().z);
+@@ -654,2 +663,12 @@ CHeli::PreRenderAlways(void)
+-		CVector front = GetMatrix() * CVector(0.0f, 7.0f, 0.0f);
+-		CVector toPlayer = FindPlayerCoors() - front;
++		CVector front = body * CVector(0.0f, 7.0f, 0.0f);
++		CVector playerPos = FindPlayerCoors();
++		CVector view = TheCamera.GetForward();
++#ifdef RE3_FIXED30
++		if(CTimer::IsFixedRender()){
++			CEntity *player = FindPlayerEntity();
++			RwFrame *root = player->m_rwObject ? rwObjectGetParent(player->m_rwObject) : nil;
++			if(root) playerPos = RwFrameGetMatrix(root)->pos;
++			view = RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->at;
++		}
++#endif
++		CVector toPlayer = playerPos - front;
+@@ -658 +677 @@ CHeli::PreRenderAlways(void)
+-		if(DotProduct(toPlayer, TheCamera.GetForward()) < -0.8f)
++		if(DotProduct(toPlayer, view) < -0.8f)
+@@ -668,2 +687,2 @@ CHeli::PreRenderAlways(void)
+-	CVector back = GetMatrix() * CVector(0.0f, -9.0f, 0.0f);
+-	if(CTimer::GetTimeInMilliseconds() & 0x100)
++	CVector back = body * CVector(0.0f, -9.0f, 0.0f);
++	if(CTimer::GetRenderTimeInMilliseconds() & 0x100)
+diff --git a/src/vehicles/Plane.cpp b/src/vehicles/Plane.cpp
+index 8ea03bf7b0532140f49925f1a262177eef189272..ce22fc6ca73b2c50788048de7e8ffc18af61ef80 100644
+--- a/src/vehicles/Plane.cpp
++++ b/src/vehicles/Plane.cpp
+@@ -591 +591,2 @@ CPlane::PreRender(void)
+-	CVector lookVector = GetPosition() - TheCamera.GetPosition();
++	CMatrix body = GetRenderMatrix();
++	CVector lookVector = body.GetPosition() - GetRenderEye();
+@@ -597 +598 @@ CPlane::PreRender(void)
+-	float behindness = DotProduct(lookVector, GetForward());
++	float behindness = DotProduct(lookVector, body.GetForward());
+@@ -603 +604 @@ CPlane::PreRender(void)
+-		CVector lightR = GetMatrix() * lightPos;
++		CVector lightR = body * lightPos;
+@@ -605 +606 @@ CPlane::PreRender(void)
+-		lightL -= GetRight()*2.0f*lightPos.x;
++		lightL -= body.GetRight()*2.0f*lightPos.x;
+@@ -633,2 +634,2 @@ CPlane::PreRender(void)
+-	if(CTimer::GetTimeInMilliseconds() & 0x200){
+-		CVector pos = GetMatrix() * mi->m_positions[PLANE_POS_LIGHT_TAIL];
++	if(CTimer::GetRenderTimeInMilliseconds() & 0x200){
++		CVector pos = body * mi->m_positions[PLANE_POS_LIGHT_TAIL];
+diff --git a/src/vehicles/Train.cpp b/src/vehicles/Train.cpp
+index be546c70e920463980398ff04b28bc3d7cd98d21..e7b1502f0827a5be21820282e68531a5db765df2 100644
+--- a/src/vehicles/Train.cpp
++++ b/src/vehicles/Train.cpp
+@@ -293,0 +294 @@ CTrain::PreRender(void)
++	CMatrix body = GetRenderMatrix();
+@@ -296 +297 @@ CTrain::PreRender(void)
+-		CVector lookVector = GetPosition() - TheCamera.GetPosition();
++		CVector lookVector = body.GetPosition() - GetRenderEye();
+@@ -302 +303 @@ CTrain::PreRender(void)
+-		float behindness = DotProduct(lookVector, GetForward());
++		float behindness = DotProduct(lookVector, body.GetForward());
+@@ -307 +308 @@ CTrain::PreRender(void)
+-			CVector lightR = GetMatrix() * lightPos;
++			CVector lightR = body * lightPos;
+@@ -309 +310 @@ CTrain::PreRender(void)
+-			lightL -= GetRight()*2.0f*lightPos.x;
++			lightL -= body.GetRight()*2.0f*lightPos.x;
+@@ -339 +340 @@ CTrain::PreRender(void)
+-		CVector lightR = GetMatrix() * lightPos;
++		CVector lightR = body * lightPos;
+@@ -341 +342 @@ CTrain::PreRender(void)
+-		lightL -= GetRight()*2.0f*lightPos.x;
++		lightL -= body.GetRight()*2.0f*lightPos.x;
+diff --git a/src/vehicles/Vehicle.cpp b/src/vehicles/Vehicle.cpp
+index 451f3a39f05c8e76035e998e91e0000ad2de6c2e..3485d08ef8933cfd1116a7f181976dbc04d70168 100644
+--- a/src/vehicles/Vehicle.cpp
++++ b/src/vehicles/Vehicle.cpp
+@@ -7,0 +8 @@
++#include "Camera.h"
+@@ -594,0 +596,26 @@ CVehicle::ProcessBikeWheel(CVector &wheelFwd, CVector &wheelRight, CVector &whee
++// Take a detached copy: changing a render-space offset must not write back to RW.
++CMatrix
++CVehicle::GetRenderMatrix(void)
++{
++#ifdef RE3_FIXED30
++	if(CTimer::IsFixedRender() && m_rwObject){
++		RwFrame *root = rwObjectGetParent(m_rwObject);
++		if(root){
++			CMatrix pose(RwFrameGetMatrix(root));
++			pose.Detach();
++			return pose;
++		}
++	}
++#endif
++	return GetMatrix();
++}
++
++CVector
++CVehicle::GetRenderEye(void)
++{
++#ifdef RE3_FIXED30
++	if(CTimer::IsFixedRender()) return RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos;
++#endif
++	return TheCamera.GetPosition();
++}
++
+diff --git a/src/vehicles/Vehicle.h b/src/vehicles/Vehicle.h
+index ab60ee2f03bd389dab9b4cf75e11a7d58fbb23c7..2fc368b2b42647006513c512636919040d555a91 100644
+--- a/src/vehicles/Vehicle.h
++++ b/src/vehicles/Vehicle.h
+@@ -244,0 +245,2 @@ public:
++	CMatrix GetRenderMatrix(void);
++	static CVector GetRenderEye(void);
+diff --git a/tests/fixed30.cpp b/tests/fixed30.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..65c9dcd0e0443b8f67ad6cc5d6e520a36a1b5eba
+--- /dev/null
++++ b/tests/fixed30.cpp
+@@ -0,0 +1,331 @@
++#include "common.h"
++#include "rphanim.h"
++#include "PedIK.h"
++#include "Record.h"
++#include "SpecialFX.h"
++#include "Coronas.h"
++#include "Fixed30.h"
++#include "FixedPedPose.h"
++#include "FixedWheels.h"
++#include "templates.h"
++#include <cstdio>
++#include <initializer_list>
++#include <cstdlib>
++#include <cstring>
++
++void re3_assert(const char *expr, const char *file, unsigned line, const char *)
++{
++	std::fprintf(stderr, "%s:%u: assertion failed: %s\n", file, line, expr);
++	std::abort();
++}
++
++// Supply platform time, recording state and frame notifications without a device.
++static double wallMs;
++decltype(myrand_seed) myrand_seed = 1;
++int myrand(void) { return int(++myrand_seed & MYRAND_MAX); }
++double RsTimer(void) { return wallMs; }
++uint16 CRecordDataForGame::RecordingState;
++uint8 CRecordDataForChase::Status;
++int16 CPointLights::NumLights;
++float CDraw::ms_fFOV;
++void CDraw::SetFOV(float fov) { ms_fFOV = fov; }
++RwMatrix *RwFrameGetMatrix(RwFrame *frame) { return &frame->matrix; }
++RwFrame *RwFrameUpdateObjects(RwFrame *frame) { return frame; }
++static unsigned skeletonRestores;
++RwBool RpHAnimHierarchyUpdateMatrices(RpHAnimHierarchy *) { ++skeletonRestores; return TRUE; }
++
++#define CHECK(expr) do { if(!(expr)){ std::fprintf(stderr, "Failed line %d: %s\n", __LINE__, #expr); return 1; } } while(0)
++
++int main(void)
++{
++	CTimer::SetTimeScale(1.0f);
++	CHECK(CTimer::VisualRandom(3) == 2 && myrand_seed == 2);
++	CRegisteredCorona trail = {};
++	trail.prevX[0] = 10;
++	trail.prevY[0] = 20;
++	trail.prevRed[0] = 15;
++	trail.prevGreen[0] = 30;
++	trail.prevBlue[0] = 45;
++	trail.hasValue[0] = true;
++	trail.BeginStreakDraw(1);
++	CHECK(!trail.hasValue[0] && trail.hasValue[1] && trail.prevX[1] == 10);
++	for(int i = 0; i < 8; ++i){
++		trail.prevX[0] = 11 + i;
++		trail.hasValue[0] = true;
++		trail.BeginStreakDraw(0);
++		CHECK(!trail.hasValue[0] && trail.prevX[1] == 10 && !trail.hasValue[2]);
++	}
++	trail.hasValue[0] = true;
++	trail.BeginStreakDraw(2);
++	CHECK(trail.prevX[1] == 18 && trail.prevX[2] == 18 && trail.prevX[3] == 10);
++	CHECK(trail.hasValue[3] && trail.prevY[3] == 20 && trail.prevRed[3] == 15 &&
++	      trail.prevGreen[3] == 30 && trail.prevBlue[3] == 45);
++	trail.BeginStreakDraw(4);
++	CHECK(!trail.hasValue[4] && trail.hasValue[5]);
++	FixedMarkerState script = {}, hud = {};
++	CHECK(!script.beginTick(false, true));
++	CHECK(!script.beginTick(true, false));
++	CHECK(script.draw(true, 2) && script.draw(false, 0) && script.draw(false, 0));
++	CHECK(!script.draw(false, 1));
++	CHECK(hud.beginTick(true, true) && hud.beginTick(true, false));
++	CHECK(hud.draw(true, 2) && hud.draw(false, 0) && !hud.draw(false, 1));
++	FixedEquipment from = {TWOPI - 0.1f, 0.1f, 1, 3};
++	FixedEquipment to = {0.1f, TWOPI - 0.1f, 3, 5};
++	auto mid = from.sample(to, 0.5f);
++	CHECK(Abs(mid.rotation - TWOPI) < 0.00001f && Abs(mid.turret) < 0.00001f);
++	CHECK(mid.spotX == 2 && mid.spotY == 4);
++	struct Skeleton {
++		rw::AnimInterpolator anim;
++		rw::HAnimInterpFrame bone;
++	} data = {};
++	data.anim.numNodes = 1;
++	data.anim.currentInterpKeyFrameSize = sizeof(data.bone);
++	CHECK(data.anim.getFrames() == &data.bone);
++	RwMatrix matrix = {};
++	rw::HAnimHierarchy skin = {};
++	skin.numNodes = 1;
++	skin.interpolator = &data.anim;
++	skin.matrices = &matrix;
++	RwFrame root = {};
++	FixedTarget player = {&root, &skin, nil, 9, 1, -1};
++	FixedRigidPose body;
++	CPool<uint32> pool(1);
++	uint32 *slot = pool.New();
++	FixedTarget car = {&root, nil, nil, pool.GetIndex(slot), 10, 0};
++	root.matrix.setIdentity();
++	body.capture(car, false);
++	root.matrix.pos.x = 4.0f;
++	body.capture(car, false);
++	CHECK(body.apply(car, 0.25f) && root.matrix.pos.x == 1.0f);
++	CHECK(body.restore(car) && root.matrix.pos.x == 4.0f);
++	CHECK(!body.apply({&root, nil, nil, car.handle, 11, 0}, 0.25f));
++	CHECK(body.apply(car, 0.25f));
++	pool.Delete(slot);
++	CHECK(pool.New() == slot && pool.GetAt(car.handle) == nil);
++	FixedTarget replacement = {&root, nil, nil, pool.GetIndex(slot), 10, 0};
++	root.matrix.pos.x = 20.0f;
++	CHECK(!body.restore(replacement) && root.matrix.pos.x == 20.0f);
++	CHECK(!body.apply(replacement, 0.25f));
++	body.capture(replacement, false);
++	CHECK(!body.apply(replacement, 0.5f));
++	root.matrix.pos.x = 30.0f;
++	body.capture(replacement, false);
++	CHECK(!body.apply(replacement, 0.5f));
++	root.matrix.right.x = 1.5f;
++	body.capture(replacement, false);
++	CHECK(!body.apply(replacement, 0.5f));
++	FixedWheels a = {}, b = {};
++	b.rotation[0] = -8.0f;
++	a.rotation[1] = 6.0f;
++	b.rotation[1] = 20.0f;
++	b.height[0] = 0.2f;
++	b.steer = -0.2f;
++	auto w = a.sample(b, 0.5f);
++	CHECK(w.rotation[0] == -4.0f && w.rotation[1] == 13.0f);
++	CHECK(w.height[0] == 0.1f && w.steer == -0.1f);
++	{
++		// Original III peds are rigid body parts: one frame per limb, no skeleton.
++		RwFrame torso = {}, limbs[2] = {}, stump = {};
++		torso.matrix.setIdentity();
++		stump.matrix.setIdentity();
++		AnimBlendFrameData parts[2] = {};
++		for(int i = 0; i < 2; i++){
++			limbs[i].matrix.setIdentity();
++			parts[i].frame = &limbs[i];
++		}
++		union Storage { CAnimBlendClumpData clump; Storage(void) {} ~Storage(void) {} } storage;
++		std::memset(static_cast<void*>(&storage), 0, sizeof(storage));
++		CAnimBlendClumpData *joints = &storage.clump;
++		joints->numFrames = 2;
++		joints->frames = parts;
++		FixedTarget ped = {&torso, nil, joints, 5, 7, -1};
++		static FixedPedPose pose;
++		const auto turn = [](RwMatrix &m, float a){
++			rw::Matrix::makeRotation(&m, rw::Quat::rotation(a, rw::makeV3d(0, 0, 1)));
++		};
++		CHECK(!pose.capture(ped, false));
++		torso.matrix.pos.x = 1.0f;
++		turn(limbs[0].matrix, 0.8f);
++		limbs[0].matrix.pos.z = 2.0f;
++		turn(limbs[1].matrix, 0.8f);
++		limbs[1].matrix.right.x *= 3.0f;	// rescaled by the game: not a rotation
++		const RwMatrix tickPose[2] = {limbs[0].matrix, limbs[1].matrix};
++		CHECK(pose.capture(ped, false) && pose.apply(ped, 0.25f));
++		CHECK(torso.matrix.pos.x == 0.25f && limbs[0].matrix.pos.z == 0.5f);
++		CHECK(Abs(limbs[0].matrix.right.y - sinf(0.2f)) < 1.0e-5f);
++		CHECK(limbs[1].matrix.right.x == tickPose[1].right.x);
++		CHECK(pose.restore(ped) && torso.matrix.pos.x == 1.0f);
++		for(int i = 0; i < 2; i++)
++			CHECK(std::memcmp(&limbs[i].matrix, &tickPose[i], sizeof(RwMatrix)) == 0);
++		// A swapped limb frame snaps; a replaced or resized clump drops the pair.
++		parts[0].frame = &stump;
++		CHECK(pose.capture(ped, false) && pose.apply(ped, 0.5f) && stump.matrix.pos.z == 0.0f);
++		CHECK(pose.restore(ped));
++		CHECK(pose.capture(ped, false));
++		joints->numFrames = 1;
++		CHECK(!pose.apply(ped, 0.5f) && !pose.capture(ped, false));
++		joints->numFrames = 65;
++		CHECK(!pose.capture(ped, false));
++		CHECK(!pose.apply({&torso, nil, nil, 5, 7, -1}, 0.5f));
++	}
++	for(int fps : {20, 30, 60, 90, 120, 144, 165, 240}){
++		FixedGameplay game;
++		FixedPedPose history;
++		FixedRigidPose hinge;
++		RwFrame door = {};
++		door.matrix.setIdentity();
++		FixedTarget doorTarget = {&door, nil, nil, 100, 10, 1};
++		hinge.capture(doorTarget, true);
++		unsigned hudMs = 0, renderTicks = 0;
++		RwFrame camera = {};
++		camera.matrix.setIdentity();
++		// MoveLimb uses only the limb data, never dereferencing the owner.
++		CPedIK ik(reinterpret_cast<CPed*>(&camera));
++		const float target = DEGTORAD(85.0f);
++		CHECK(game.begin(0, &camera) == 1);
++		CTimer::UpdateFixed();
++		root.matrix.setIdentity();
++		data.bone.q = rw::makeQuat(1, 0, 0, 0);
++		data.bone.t = rw::makeV3d(0, 0, 0);
++		CDraw::SetFOV(60.0f);
++		CPointLights::NumLights = 2;
++		history.capture(player, game.capture(&camera, false));
++		{
++			// The camera flag only cuts together with a visible jump or turn.
++			FixedGameplay g;
++			RwMatrix start = camera.matrix;
++			rw::int64 now = 1;
++			auto shot = [&](float dx, float yaw, bool flag){
++				g.begin(now += 33333334, &camera);
++				rw::V3d pos = camera.matrix.pos;
++				rw::Matrix::makeRotation(&camera.matrix, rw::Quat::rotation(yaw, rw::makeV3d(0, 1, 0)));
++				camera.matrix.pos = pos;
++				camera.matrix.pos.x += dx;
++				return g.capture(&camera, flag);
++			};
++			shot(0, 0, false);
++			CHECK(!shot(0.2f, 0, true) && !shot(5.0f, 0, false));
++			CHECK(shot(5.0f, 0, true) && shot(25.0f, 0, false));
++			CHECK(!shot(0, 0.1f, true) && !shot(0, 1.0f, false) && shot(0, 2.0f, true));
++			camera.matrix = start;
++		}
++		float rotor = 0.0f;
++		uint32 flicker = 0;
++		const uint32 startMs = CTimer::GetTimeInMilliseconds();
++		const uint32 startFrame = CTimer::GetFrameCounter();
++		unsigned tick = 0, reached = 0, intermediate = 0;
++		for(int i = 1; i <= fps; i++){
++			rw::int64 now = 1000000000LL * i / fps;
++			wallMs += 1000.0 / fps;
++			unsigned due = game.begin(now, &camera);
++			for(unsigned j = 0; j < due; j++){
++				CTimer::UpdateFixed();
++				CHECK(Abs(CTimer::GetTimeStepInSeconds() - 1.0f/30.0f) < 1.0e-6f);
++				CHECK(CTimer::GetLogicalFramesPassed() == 1);
++				++tick;
++				rotor = FixedEquipment::advanceRotor(rotor);
++				CPointLights::NumLights = 2;
++				ik.MoveLimb(ik.m_headOrient, target, 0, CPedIK::ms_headInfo);
++				if(!reached && ik.m_headOrient.yaw == target) reached = tick;
++				camera.matrix.pos.x = float(tick);
++				camera.matrix.update();
++				root.matrix = camera.matrix;
++				data.bone.t.x = float(tick);
++				data.bone.q = rw::Quat::rotation(float(tick) * 0.04f, rw::makeV3d(0, 0, 1));
++				CDraw::SetFOV(60.0f + tick);
++				// A seamless camera mode change must not freeze the scene.
++				bool cut = game.capture(&camera, tick == 12);
++				if(tick == 12) CHECK(!cut);
++				// The seat callbacks run at ticks 6 and 21. Only the preceding
++				// snapshots know that entry or exit is in progress.
++				player.parent = tick >= 6 && tick < 21 ? 100 : -1;
++				int animated = tick == 5 || tick == 20 ? 100 : -1;
++				bool paired = history.capture(player, cut, animated);
++				if(tick == 6 || tick == 21) CHECK(paired);
++				float angle = 0.05f * float(tick <= 15 ? tick : 30 - tick);
++				rw::Matrix::makeRotation(&door.matrix, rw::Quat::rotation(angle, rw::makeV3d(0, 0, 1)));
++				hinge.capture(doorTarget, cut);
++			}
++			float step = CTimer::GetTimeStep();
++			auto seed = myrand_seed;
++			{
++				FixedGameplay::RenderScope scope(game);
++				CHECK(CTimer::IsFixedRender() && CTimer::GetRenderTicks() == due);
++				CHECK(CPointLights::NumLights == 2);
++				++CPointLights::NumLights;
++				CHECK(CTimer::GetEmissionStep() == CTimer::GetDefaultTimeStep());
++				if(i > 1 && !due) CHECK(flicker == CTimer::VisualRandom(77));
++				flicker = CTimer::VisualRandom(77);
++				CHECK(myrand_seed == seed);
++				myrand();
++				renderTicks += CTimer::GetRenderTicks();
++				hudMs += CTimer::GetTimeStepInMilliseconds();
++				bool applied = history.apply(player, game.renderAlpha());
++				bool doorApplied = hinge.apply(doorTarget, game.renderAlpha());
++				float x = camera.matrix.pos.x;
++				float angle = 0.05f * (x <= 15.0f ? x : 30.0f - x);
++				CHECK(Abs(door.matrix.right.y - sinf(angle)) < 1.0e-5f);
++				CHECK(Abs(CDraw::GetFOV() - (60.0f + x)) < 1.0e-5f);
++				CHECK(Abs(x - root.matrix.pos.x) < 1.0e-5f);
++				CHECK(Abs(x - data.bone.t.x) < 1.0e-5f);
++				CHECK(Abs(data.bone.q.z - sinf(x * 0.02f)) < 1.0e-5f);
++				CHECK(x >= float(tick) - 1 && x <= float(tick));
++				if(x > float(tick)-1 && x < float(tick)) ++intermediate;
++				CHECK(hinge.restore(doorTarget) == doorApplied);
++				CHECK(history.restore(player) == applied);
++			}
++			CHECK(!CTimer::IsFixedRender() && CTimer::GetRenderTicks() == 1);
++			CHECK(myrand_seed == seed);
++			CHECK(CDraw::GetFOV() == 60.0f + tick);
++			CHECK(camera.matrix.pos.x == float(tick));
++			CHECK(root.matrix.pos.x == float(tick) && data.bone.t.x == float(tick));
++			CHECK(Abs(data.bone.q.z - sinf(tick * 0.02f)) < 1.0e-5f);
++			CHECK(CTimer::GetTimeStep() == step);
++			float angle = 0.05f * float(tick <= 15 ? tick : 30 - tick);
++			CHECK(Abs(door.matrix.right.y - sinf(angle)) < 1.0e-5f);
++		}
++		CHECK(tick == 30 && CTimer::GetFrameCounter() - startFrame == 30);
++		CHECK(CTimer::GetTimeInMilliseconds() - startMs == 1000);
++		// III turns the head 10 degrees a call: 80 after eight, then it snaps to 85.
++		CHECK(reached == 8);
++		CHECK(Abs(rotor - 4.0f * TWOPI / 13.0f) < 0.00001f);
++		CHECK(hudMs >= 999 && hudMs <= 1000 && renderTicks == 30);
++		if(fps > 30) CHECK(intermediate > 0);
++		CHECK(skeletonRestores > 0);
++		skeletonRestores = 0;
++		{
++			CHECK(!history.apply({&root, &skin, nil, 10, 1, -1}, 0.5f));
++			CHECK(!history.apply({&root, &skin, nil, 9, 1, 100}, 0.5f));
++			player.parent = 100;
++			history.capture(player, false);
++			CHECK(!history.apply(player, 0.5f));
++			player.parent = 101;
++			history.capture(player, false);
++			CHECK(!history.apply(player, 0.5f));
++			player.parent = -1;
++			history.capture(player, false, 100);
++			player.parent = 101;
++			CHECK(!history.capture(player, false));
++			history.capture(player, false, 101);
++			player.parent = -1;
++			CHECK(!history.capture(player, true));
++			history.capture(player, false, 100);
++			player.parent = 100;
++			root.matrix.pos.x = 32.0f;
++			CHECK(!history.capture(player, false));
++			root.matrix.pos.x = 30.0f;
++			player.parent = -1;
++			CHECK(!hinge.apply({&door, nil, nil, 101, 10, 1}, 0.5f));
++			hinge.capture({}, false);
++			CHECK(!hinge.capture(doorTarget, false));
++		}
++		CHECK(skeletonRestores == 0);
++		CHECK(game.begin(3000000000LL, &camera) == 0);
++		{ FixedGameplay::RenderScope scope(game); CHECK(camera.matrix.pos.x == 30); }
++		CHECK(game.stalled() && game.begin(3001000000LL, &camera) == 0 && game.stalled());
++		game.reset();
++		CHECK(game.begin(4000000000LL, &camera) == 1);
++		std::printf("%d fps: %u ticks, head at tick %u, %u intermediate camera samples\n", fps, tick, reached, intermediate);
++	}
++	return 0;
++}
+diff --git a/vendor/librw b/vendor/librw
+index 81c9426cdde73717b04ae4dfc0f6c255f74a3a8a..e9e7fa7ee06da13fbf17f7149ca045677a7e213a 160000
+--- a/vendor/librw
++++ b/vendor/librw
+@@ -1 +1 @@
+-Subproject commit 81c9426cdde73717b04ae4dfc0f6c255f74a3a8a
++Subproject commit e9e7fa7ee06da13fbf17f7149ca045677a7e213a
