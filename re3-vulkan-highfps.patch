@@ -38,10 +38,10 @@ index 5ccf2b4467d611d257688c4d0c0564e6016dc36a..941b0e6fc9108720dcf051274b1a12d7
 +endif()
 diff --git a/docs/fixed30.md b/docs/fixed30.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..e517e562024df70ddad633b55697674bce5b307a
+index 0000000000000000000000000000000000000000..c16a5ad6ce942d4775398e871a247af33d138ae5
 --- /dev/null
 +++ b/docs/fixed30.md
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,92 @@
 +# Fixed 30 Hz gameplay experiment
 +
 +Keep the game worktree and the development librw worktree separate. The
@@ -95,6 +95,9 @@ index 0000000000000000000000000000000000000000..e517e562024df70ddad633b55697674b
 +`TRACK_MOVED_ENTITY` registers them before each move, and `FixedWorld`
 +interpolates them until one tick after the last move.
 +
++Litter blown about in the street keeps its place and angle of the tick before,
++for the same purpose.
++
 +In fixed mode, wheel contact, rotor updates, door swing (including the
 +bonnet and boot where applicable), and moving boat parts advance at tick
 +cadence. Missing or replaced hinges start fresh. Real helicopter rotors do
@@ -113,6 +116,10 @@ index 0000000000000000000000000000000000000000..e517e562024df70ddad633b55697674b
 +visibility are temporary. This does not guarantee identical gameplay across
 +refresh rates. At low frame rates display-only emissions, projected trails
 +and framebuffer history cannot reconstruct skipped images.
++
++A tick stops converting streamed files after 4 ms and leaves the rest for the
++next one, so that a full buffer doesn't hold up a frame. Loading screens
++convert everything at once.
 +
 +For the CPU-only librw regression, from the librw root:
 +
@@ -976,6 +983,41 @@ index b29c19ebe058c38f6d766a68d42dc371b140a708..6e39a9869c75ddceeb22fbe6d558a46b
 @@ -473 +486 @@ void CRadar::Draw3dMarkers()
 -					CVector pos = entity->GetPosition();
 +					CVector pos = MarkerPosition(entity);
+diff --git a/src/core/Streaming.cpp b/src/core/Streaming.cpp
+index 9ac22096a2c9c72bff568060b29f06cf03523697..e048eb2c2650769e8acdc68161845fce26254bd0 100644
+--- a/src/core/Streaming.cpp
++++ b/src/core/Streaming.cpp
+@@ -1,0 +2 @@
++#include <chrono>
+@@ -1808,0 +1810,9 @@ CStreaming::RequestModelStream(int32 ch)
++// The milliseconds ProcessLoadingChannel may go on converting files; the first is always done. 0: all that were read.
++static float convertBudget;	// only set by LoadRequestedModels
++
++static double
++ConvertClock(void)
++{
++	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
+@@ -1812,0 +1823,2 @@ CStreaming::ProcessLoadingChannel(int32 ch)
++	const double begun = convertBudget > 0.0f ? ConvertClock() : 0.0;
++	bool converted = false;
+@@ -1838,0 +1851,8 @@ CStreaming::ProcessLoadingChannel(int32 ch)
++			// The rest stays in the buffer for the next tick. A file loaded in two parts takes slot 0, so not after one.
++			if(converted && convertBudget > 0.0f && ms_channel[ch].state != CHANNELSTATE_STARTED &&
++			   ConvertClock() - begun > convertBudget){
++				ms_channel[ch].state = CHANNELSTATE_READING;
++				return true;
++			}
++			converted = true;
++
+@@ -1925 +1945,2 @@ CStreaming::LoadRequestedModels(void)
+-	   ms_channel[currentChannel].state == CHANNELSTATE_STARTED)
++	   ms_channel[currentChannel].state == CHANNELSTATE_STARTED){
++		convertBudget = 4.0f;
+@@ -1926,0 +1948,2 @@ CStreaming::LoadRequestedModels(void)
++		convertBudget = 0.0f;
++	}
 diff --git a/src/core/Timer.cpp b/src/core/Timer.cpp
 index e4f5b01e0f924242a03085ac525334cc3ee5cb82..3edaf9324fcfaddb00b436c5409b9d5744d2f340 100644
 --- a/src/core/Timer.cpp
@@ -1542,6 +1584,52 @@ index 76ddde5017b5ea70c83a34d7eb756864e722355f..c576bdee061bda0a1f76a92f4ceabb29
 @@ -1706 +1744 @@ void CParticle::Render()
 -								float fRot = Asin(vecDist.x / fDist);
 +								float fRot = fDist > 0.0f ? Asin(Clamp(vecDist.x / fDist, -1.0f, 1.0f)) : 0.0f;
+diff --git a/src/renderer/Rubbish.cpp b/src/renderer/Rubbish.cpp
+index 8da6b025172f579c99fcaf6b6ed1b9905cdd8c03..58a388ff5e938f21d8d6f3bdc51cb143d476ade6 100644
+--- a/src/renderer/Rubbish.cpp
++++ b/src/renderer/Rubbish.cpp
+@@ -84 +84 @@ CRubbish::Render(void)
+-					float t = (float)(CTimer::GetTimeInMilliseconds() - sheet->m_moveStart)/sheet->m_moveDuration;
++					float t = Max(int32(CTimer::GetRenderTimeInMilliseconds() - sheet->m_moveStart), 0)/(float)sheet->m_moveDuration;
+@@ -90,0 +91,12 @@ CRubbish::Render(void)
++			float angle = sheet->m_angle;
++#ifdef RE3_FIXED30
++			if(CTimer::IsFixedRender() && sheet->m_prevState != 0){
++				const float a = CTimer::Presentation().alpha;
++				float prevAngle = sheet->m_prevAngle;
++				if(prevAngle - angle > 3.14f)
++					prevAngle -= 6.28f;	// it went around
++				angle = prevAngle + (angle - prevAngle)*a;
++				pos = sheet->m_prevPos + (pos - sheet->m_prevPos)*a;
++			}
++#endif
++
+@@ -97,2 +109,2 @@ CRubbish::Render(void)
+-				float vx = Sin(sheet->m_angle) * 0.4f;
+-				float vy = Cos(sheet->m_angle) * 0.4f;
++				float vx = Sin(angle) * 0.4f;
++				float vy = Cos(angle) * 0.4f;
+@@ -175,0 +188 @@ CRubbish::StirUp(CVehicle *veh)
++								sheet->m_animatedPos = sheet->m_basePos;	// drawn before the first step
+@@ -221,0 +235,8 @@ CRubbish::Update(void)
++	for(int i = 0; i < NUM_RUBBISH_SHEETS; i++){
++		aSheets[i].m_prevState = aSheets[i].m_state;
++		// one that was just stirred up is still where it lay
++		aSheets[i].m_prevPos = aSheets[i].m_state == 2 && aSheets[i].m_moveStart != CTimer::GetTimeInMilliseconds() ?
++			aSheets[i].m_animatedPos : aSheets[i].m_basePos;
++		aSheets[i].m_prevAngle = aSheets[i].m_angle;
++	}
++
+@@ -322,0 +344 @@ CRubbish::Update(void)
++				aSheets[i].m_animatedPos = aSheets[i].m_basePos;
+diff --git a/src/renderer/Rubbish.h b/src/renderer/Rubbish.h
+index 37f895f355d4f411e9b710abaac358dc3975a2e0..24ebf1675ae3581c6c01eb0168a6468e065034e8 100644
+--- a/src/renderer/Rubbish.h
++++ b/src/renderer/Rubbish.h
+@@ -29,0 +30,3 @@ public:
++	CVector m_prevPos;	// at the tick before, for frames between two ticks
++	float m_prevAngle;
++	int8 m_prevState;
 diff --git a/src/renderer/Shadows.cpp b/src/renderer/Shadows.cpp
 index 3884d3bba58b2b0d53d28e8f9aba6fac1339d7cd..aa5f12c46a22a396a1a4889b23ce28c046e60867 100644
 --- a/src/renderer/Shadows.cpp
@@ -2569,9 +2657,9 @@ index 0000000000000000000000000000000000000000..65c9dcd0e0443b8f67ad6cc5d6e520a3
 +	return 0;
 +}
 diff --git a/vendor/librw b/vendor/librw
-index 81c9426cdde73717b04ae4dfc0f6c255f74a3a8a..e9e7fa7ee06da13fbf17f7149ca045677a7e213a 160000
+index 81c9426cdde73717b04ae4dfc0f6c255f74a3a8a..5e11c7fa0acab64f05feac6c676edf61254629c7 160000
 --- a/vendor/librw
 +++ b/vendor/librw
 @@ -1 +1 @@
 -Subproject commit 81c9426cdde73717b04ae4dfc0f6c255f74a3a8a
-+Subproject commit e9e7fa7ee06da13fbf17f7149ca045677a7e213a
++Subproject commit 5e11c7fa0acab64f05feac6c676edf61254629c7

@@ -41,8 +41,8 @@ Interpolation adds up to one simulation tick of visual latency. Set `RE3_NO_PLAY
 | Input | Pinned revision |
 | --- | --- |
 | [nosro1/re3, `sdl2`](https://github.com/nosro1/re3/tree/ead2747eadbbdbf0e134eea6679364153dd6c4b8) | `ead2747eadbbdbf0e134eea6679364153dd6c4b8` |
-| [Polarrrris/librw-vulkan, `vulkan`](https://github.com/Polarrrris/librw-vulkan/tree/e9e7fa7ee06da13fbf17f7149ca045677a7e213a) | `e9e7fa7ee06da13fbf17f7149ca045677a7e213a` |
-| Expected patched Git tree, including the librw gitlink | `f8fe4f77f7e2cae5727b0ea78c8d1fbcbc74d9ba` |
+| [Polarrrris/librw-vulkan, `vulkan`](https://github.com/Polarrrris/librw-vulkan/tree/5e11c7fa0acab64f05feac6c676edf61254629c7) | `5e11c7fa0acab64f05feac6c676edf61254629c7` |
+| Expected patched Git tree, including the librw gitlink | `4859ba8c2b914904449479e64eb8d225cfd1421e` |
 
 The patch already contains the changes of `re3-vulkan.patch` from the PortMaster package. Do not apply it on top of that patch or on a different upstream revision. To apply it by hand, use a fresh checkout of the base commit, run `git apply --index --unidiff-zero --whitespace=error-all /absolute/path/to/re3-vulkan-highfps.patch` and compare `git write-tree` with the value above.
 
