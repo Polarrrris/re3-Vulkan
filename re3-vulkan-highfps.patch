@@ -1324,6 +1324,48 @@ index 819bd30ce8d9e0120f11acdaefa8b630c57680c9..868881ee1b1a62d0fe2852d92eee6092
 +#endif
 +		return m_snTimeInMilliseconds;
 +	}
+diff --git a/src/core/ZoneCull.cpp b/src/core/ZoneCull.cpp
+index 5a76e5ed3313144a30d568e2e143ed44b5a5ba5c..7c1133bc05cc3f4915134bcfebdddab017ca23f0 100644
+--- a/src/core/ZoneCull.cpp
++++ b/src/core/ZoneCull.cpp
+@@ -57,0 +58,23 @@ CCullZones::Init(void)
++// The PS2 version's file. Its building pool is full: the last building went into slot 0,
++// which stays empty in our larger pool, where that building has the slot after the others
++#define NUMBUILDINGS_PS2 (4915)
++
++static void
++ConvertPS2Slots(void)
++{
++	int i;
++
++	// slot 0 is always the building's: the treadables start at 1, and compressed indices are never 0
++	for(i = 0; i < NUMZONEINDICES; i++)
++		if(CCullZones::aIndices[i] == 0)
++			CCullZones::aIndices[i] = NUMBUILDINGS_PS2;
++	CCullZones::aPointersToBigBuildingsForBuildings[NUMBUILDINGS_PS2] = CCullZones::aPointersToBigBuildingsForBuildings[0];
++	CCullZones::aPointersToBigBuildingsForBuildings[0] = -1;
++	for(i = 0; i < NUMBUILDINGS; i++)
++		if(CCullZones::aPointersToBigBuildingsForBuildings[i] == 0)
++			CCullZones::aPointersToBigBuildingsForBuildings[i] = NUMBUILDINGS_PS2;
++	for(i = 0; i < NUMTREADABLES; i++)
++		if(CCullZones::aPointersToBigBuildingsForTreadables[i] == 0)
++			CCullZones::aPointersToBigBuildingsForTreadables[i] = NUMBUILDINGS_PS2;
++}
++
+@@ -74,2 +97,2 @@ CCullZones::ResolveVisibilities(void)
+-		CFileMgr::Read(fd, (char*)aPointersToBigBuildingsForBuildings, sizeof(aPointersToBigBuildingsForBuildings));
+-		CFileMgr::Read(fd, (char*)aPointersToBigBuildingsForTreadables, sizeof(aPointersToBigBuildingsForTreadables));
++		int16 *pointers = new int16[NUMBUILDINGS + NUMTREADABLES];
++		int32 numPointers = CFileMgr::Read(fd, (char*)pointers, (NUMBUILDINGS + NUMTREADABLES)*sizeof(int16))/sizeof(int16);
+@@ -76,0 +100,8 @@ CCullZones::ResolveVisibilities(void)
++		int32 numBuildings = numPointers == NUMBUILDINGS_PS2 + NUMTREADABLES ? NUMBUILDINGS_PS2 : NUMBUILDINGS;
++		for(int i = 0; i < NUMBUILDINGS; i++)
++			aPointersToBigBuildingsForBuildings[i] = i < numBuildings && i < numPointers ? pointers[i] : -1;
++		for(int i = 0; i < NUMTREADABLES; i++)
++			aPointersToBigBuildingsForTreadables[i] = numBuildings + i < numPointers ? pointers[numBuildings + i] : -1;
++		delete[] pointers;
++		if(numBuildings == NUMBUILDINGS_PS2)
++			ConvertPS2Slots();
 diff --git a/src/core/config.h b/src/core/config.h
 index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..9ba8b2ff57297e8988d1cb2d441f05d2f725bbe7 100644
 --- a/src/core/config.h
