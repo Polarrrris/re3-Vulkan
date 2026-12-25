@@ -20,7 +20,7 @@ done
 patch_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 patch=$patch_dir/re3-vulkan-highfps.patch
 base=ead2747eadbbdbf0e134eea6679364153dd6c4b8
-expected_tree=4a9819373ed0393676748fbeb1717fc4291ff9ea
+expected_tree=c9307d8074c538ba985c4bd18688ab231c1f89ca
 librw=5e11c7fa0acab64f05feac6c676edf61254629c7
 [[ -r $patch ]] || { echo "Missing patch: $patch" >&2; exit 1; }
 mkdir -- "$1"
@@ -52,8 +52,8 @@ cmake -S source -B build -G Ninja \
     -DLIBRW_TOOLS=OFF -DLIBRW_INSTALL=OFF -DRE3_INSTALL=OFF \
     -DRE3_FIXED30="$mode"
 
-targets=(re3)
+targets=(re3 ps2import)
 if [[ $mode == ON ]]; then targets+=(re3_fixed30_test); fi
 cmake --build build --parallel "$jobs" --target "${targets[@]}"
 if [[ $mode == ON ]]; then ./build/re3_fixed30_test; fi
-printf 'Built RE3_FIXED30=%s: %s/build/src/re3\n' "$mode" "$work"
+printf 'Built RE3_FIXED30=%s: %s/build/src/re3 and build/ps2import\n' "$mode" "$work"
