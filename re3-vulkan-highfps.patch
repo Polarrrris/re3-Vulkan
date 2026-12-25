@@ -3376,10 +3376,10 @@ index 0000000000000000000000000000000000000000..83e5886008d0c72738546777b158a554
 +"ammu_c",
 diff --git a/utils/ps2import/ps2import.cpp b/utils/ps2import/ps2import.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..58caed4c53f7886d73e842e6c0394d4fb4bbf4d4
+index 0000000000000000000000000000000000000000..ecf3719556f7d24799784af55a1bdbc3d176d364
 --- /dev/null
 +++ b/utils/ps2import/ps2import.cpp
-@@ -0,0 +1,804 @@
+@@ -0,0 +1,810 @@
 +// ps2import: makes a game folder for re3 from a disc image of the PS2 version of
 +// Grand Theft Auto III. No files of the PC version are needed.
 +//
@@ -3401,6 +3401,12 @@ index 0000000000000000000000000000000000000000..58caed4c53f7886d73e842e6c0394d4f
 +#include <stdexcept>
 +#include <string>
 +#include <vector>
++
++#ifdef DISC_IMAGE	// the packages for handhelds: reads .chd files, too (PortMaster-Ports, disc/image.h)
++#include DISC_IMAGE
++#else
++typedef std::ifstream DiscFile;
++#endif
 +
 +namespace fs = std::filesystem;
 +typedef std::vector<uint8_t> Bytes;
@@ -3474,7 +3480,7 @@ index 0000000000000000000000000000000000000000..58caed4c53f7886d73e842e6c0394d4f
 +struct Disc
 +{
 +	struct Entry { uint64_t pos; uint32_t size; };
-+	std::ifstream f;
++	DiscFile f;
 +	std::map<std::string, Entry> files;	// lower case, with /
 +
 +	Bytes
