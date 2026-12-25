@@ -56,6 +56,8 @@ The folder must be new and needs about 1.2 GB. The disc image is only read. No f
 
 ### Options
 
+**PS2 Alpha Test**, in Graphics Setup, is on: it keeps the soft edges of plants and tree shadows from hiding what is behind them (blue or black outlines). It draws such models twice.
+
 **PS2 Graphics**, in Graphics Setup, draws the game as the PlayStation 2 put it on the screen: 640x448, 4:3, TV softening, the console's alpha test and more, each with its own row. **Like the Original PS2** sets them all, with 30 frames a second and the trails. It is a simple version and wasn't measured against the original; the places of the HUD are the PC version's. It works with the data of either version.
 
 Interpolation adds up to one simulation tick of visual latency. Set `RE3_NO_PLAYER_INTERPOLATION=1` to turn it off for the player only.
@@ -66,7 +68,7 @@ Interpolation adds up to one simulation tick of visual latency. Set `RE3_NO_PLAY
 | --- | --- |
 | [nosro1/re3, `sdl2`](https://github.com/nosro1/re3/tree/ead2747eadbbdbf0e134eea6679364153dd6c4b8) | `ead2747eadbbdbf0e134eea6679364153dd6c4b8` |
 | [Polarrrris/librw-vulkan, `vulkan`](https://github.com/Polarrrris/librw-vulkan/tree/5e11c7fa0acab64f05feac6c676edf61254629c7) | `5e11c7fa0acab64f05feac6c676edf61254629c7` |
-| Expected patched Git tree, including the librw gitlink | `c9307d8074c538ba985c4bd18688ab231c1f89ca` |
+| Expected patched Git tree, including the librw gitlink | `6cd527eb0c8c560ae4dbd2de89324c6e48032eea` |
 
 The patch already contains the changes of `re3-vulkan.patch` from the PortMaster package. Do not apply it on top of that patch or on a different upstream revision. To apply it by hand, use a fresh checkout of the base commit, run `git apply --index --unidiff-zero --whitespace=error-all /absolute/path/to/re3-vulkan-highfps.patch` and compare `git write-tree` with the value above.
 

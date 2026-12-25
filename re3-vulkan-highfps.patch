@@ -146,10 +146,10 @@ index 0000000000000000000000000000000000000000..16d6ce5907d0da141866c1cbf814de6a
 +Watch for camera-to-player judder and HUD, light or trail changes at high FPS.
 diff --git a/docs/ps2-graphics.md b/docs/ps2-graphics.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..13ca2c3dc636ec1948469fbd13560b6910f33606
+index 0000000000000000000000000000000000000000..625b1d4e184b36222da530dc1c5a77132a7c2f98
 --- /dev/null
 +++ b/docs/ps2-graphics.md
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,43 @@
 +# PS2 graphics
 +
 +Options > Graphics Setup > **PS2 Graphics**, with the Vulkan renderer. Off by
@@ -187,6 +187,9 @@ index 0000000000000000000000000000000000000000..13ca2c3dc636ec1948469fbd13560b69
 +  sounds with a lower rate on the disc are converted to those.
 +- `ped.ifp` lacks walking sideways and backwards; they are made from walking
 +  forwards. The seven `FPS_` movements are listed by the game but never played.
++- 134 models get the drawing flags of the PC version. The console doesn't write
++  depth where a texture is nearly clear; the PC marks such models instead. Without
++  the marks the shadows of trees hid the grass, and the sky or black was seen there.
 +- `gta3.dat` is split, as re3 loads `default.dat` first.
 +- The small font has a few signs of the console where the PC has `/ [ ; = # *`.
 +- The menu's textures, the texts and `particle.cfg` are re3's own.
@@ -1028,11 +1031,14 @@ index b3dd1edacea6dc0fa4fb7ca49565e15cfd626f44..4ccf0ca23c65981c80e330f6b3b66648
 +	CDraw::InitPS2Options();
 +#endif
 diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
-index fc3189a8d9e2fa08735b96dc38e81ef24238654a..4fc1a3c428645b2f7e65d0f237ca3f7e5de4dfce 100644
+index fc3189a8d9e2fa08735b96dc38e81ef24238654a..3a48abde515d2c0ffe0604eccc3a2793193f5c6e 100644
 --- a/src/core/MenuScreensCustom.cpp
 +++ b/src/core/MenuScreensCustom.cpp
 @@ -31,0 +32 @@
 +#include "Draw.h"
+@@ -112 +113 @@ void RestoreDefGraphics(int8 action) {
+-		gPS2alphaTest = false;
++		gPS2alphaTest = true;
 @@ -130,0 +132,3 @@ void RestoreDefGraphics(int8 action) {
 +		#ifdef RW_VULKAN
 +			CDraw::ms_nFrameRateCap = 0;
@@ -1319,12 +1325,15 @@ index 819bd30ce8d9e0120f11acdaefa8b630c57680c9..868881ee1b1a62d0fe2852d92eee6092
 +		return m_snTimeInMilliseconds;
 +	}
 diff --git a/src/core/config.h b/src/core/config.h
-index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..067433fef66eee9a797a125911f6eaa6bc640506 100644
+index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..9ba8b2ff57297e8988d1cb2d441f05d2f725bbe7 100644
 --- a/src/core/config.h
 +++ b/src/core/config.h
 @@ -311 +311 @@ enum Config {
 -#ifdef LIBRW
 +#if defined LIBRW
+@@ -465 +465 @@ enum Config {
+-	#undef PS2_ALPHA_TEST
++	// PS2_ALPHA_TEST stays: without it the soft edges of plants hide what is drawn after them
 diff --git a/src/core/main.cpp b/src/core/main.cpp
 index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..89d4dfd8272172eac70f7af0559cedab90e425bb 100644
 --- a/src/core/main.cpp
@@ -3116,6 +3125,148 @@ index 0000000000000000000000000000000000000000..65c9dcd0e0443b8f67ad6cc5d6e520a3
 +	}
 +	return 0;
 +}
+diff --git a/utils/ps2import/flags.inc b/utils/ps2import/flags.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7ecdda83ae78ddf47ea90f2f3866344b97bb059
+--- /dev/null
++++ b/utils/ps2import/flags.inc
+@@ -0,0 +1,136 @@
++// models whose drawing flags (data/maps/gta3.ide) the PC version corrected: 4 after everything else, sorted by distance;
++// 64 without writing depth, e.g. the shadows of trees, which else hide the grass below them
++{ "luigiineerclub", 2, 6 },
++{ "dirtpass3", 4, 68 },
++{ "nrailsteps", 0, 4 },
++{ "dirtpass2", 4, 68 },
++{ "rail_platform", 0, 4 },
++{ "billboard02", 0, 4 },
++{ "iten_urn01", 0, 4 },
++{ "salvatorpatiodr", 0, 4 },
++{ "firescapa1", 0, 4 },
++{ "iten_washline01", 0, 4 },
++{ "iten_washline02", 0, 4 },
++{ "iten_washline03", 0, 4 },
++{ "hghwysgn01", 0, 4 },
++{ "railtrax_bentl", 0, 4 },
++{ "ind_land097", 0, 4 },
++{ "ind_newrizzos", 0, 4 },
++{ "trackshad07", 4, 68 },
++{ "trackshad02", 4, 68 },
++{ "trackshad03", 4, 68 },
++{ "trackshad04", 4, 68 },
++{ "trackshad05", 4, 68 },
++{ "trackshad06", 4, 68 },
++{ "trackshad01", 4, 68 },
++{ "trackshad08", 4, 68 },
++{ "trackshad09", 4, 68 },
++{ "trackshad10", 4, 68 },
++{ "trackshad11", 4, 68 },
++{ "trackshad12", 4, 68 },
++{ "trackshad13", 4, 68 },
++{ "diortpass", 4, 68 },
++{ "treeshads05", 4, 68 },
++{ "treeshads01", 4, 68 },
++{ "treeshads02", 4, 68 },
++{ "treeshads03", 4, 68 },
++{ "treeshads04", 4, 68 },
++{ "trackshad06b", 4, 68 },
++{ "trackshad04b", 4, 68 },
++{ "trackshad05a", 4, 68 },
++{ "trackshad05b", 4, 68 },
++{ "trackshad05cc", 4, 68 },
++{ "trackshad14", 0, 68 },
++{ "chinaquadhouse", 0, 4 },
++{ "chtwn_fmrkt", 0, 4 },
++{ "rdsign19", 0, 4 },
++{ "rdsign14", 0, 4 },
++{ "rdsign02bk", 0, 4 },
++{ "dinersign", 32, 0 },
++{ "lodersign", 0, 32 },
++{ "nrailstepswest", 0, 4 },
++{ "overpassshadow", 0, 68 },
++{ "inswdirt01", 4, 68 },
++{ "inswdirt03", 4, 68 },
++{ "inswdirt05", 4, 68 },
++{ "lodl_platformw", 0, 4 },
++{ "lodrpassind", 0, 4 },
++{ "lodilstepswest0", 0, 4 },
++{ "rail_platformw", 0, 4 },
++{ "overpassind", 0, 4 },
++{ "cranetopb", 0, 4 },
++{ "cranetopa", 0, 4 },
++{ "train_rust", 0, 4 },
++{ "cranesmalltop", 0, 4 },
++{ "doc_crane_leggs", 0, 4 },
++{ "doc_crane_cab", 0, 4 },
++{ "plnt_pylon01", 0, 4 },
++{ "doc_tar3", 0, 4 },
++{ "doc_tar9", 0, 4 },
++{ "rdsign17", 0, 4 },
++{ "rdsign15", 0, 4 },
++{ "rdsign06", 0, 4 },
++{ "industsdirt03", 4, 68 },
++{ "industsdirt02", 4, 68 },
++{ "industsdirt01", 4, 68 },
++{ "ind_land125ind", 0, 4 },
++{ "jogarageint", 4, 0 },
++{ "lod_land125ind", 0, 4 },
++{ "se_treeshad06", 4, 68 },
++{ "se_treeshad01", 4, 68 },
++{ "se_treeshad02", 4, 68 },
++{ "se_treeshad03", 4, 68 },
++{ "se_treeshad04", 4, 68 },
++{ "se_treeshad05", 4, 68 },
++{ "block3_fireesc_2", 0, 4 },
++{ "block3_fireesc_1", 0, 4 },
++{ "underground_over6", 0, 4 },
++{ "underground_over5", 0, 4 },
++{ "underground_over4", 0, 4 },
++{ "underground_over3", 0, 4 },
++{ "underground_over2", 0, 4 },
++{ "underground_over1", 0, 4 },
++{ "comswcentralbld6", 0, 4 },
++{ "com_roadkb22", 0, 4 },
++{ "com_roadkb23", 0, 4 },
++{ "combillboard03", 0, 4 },
++{ "combillboard04", 0, 4 },
++{ "comtop_tshad", 4, 68 },
++{ "comtop_tshad2", 4, 68 },
++{ "arc_bridge", 0, 4 },
++{ "col_comp6", 0, 4 },
++{ "col_comp5", 0, 4 },
++{ "col_comp3", 0, 4 },
++{ "col_comp1", 0, 4 },
++{ "comtop_tshad6", 4, 68 },
++{ "comtop_tshad5", 4, 68 },
++{ "comtop_tshad4", 4, 68 },
++{ "comtop_tshad3", 4, 68 },
++{ "tenkb_builds06", 0, 4 },
++{ "tenkb_builds04", 0, 4 },
++{ "tenkb_builds05", 0, 4 },
++{ "tenkb_builds11", 0, 4 },
++{ "mallcanopy", 0, 4 },
++{ "com_park3b", 0, 4 },
++{ "com_munation", 0, 4 },
++{ "combtm_treeshad01", 4, 68 },
++{ "combtm_treeshad02", 4, 68 },
++{ "combtm_treeshad03", 4, 68 },
++{ "combtm_treeshad04", 4, 68 },
++{ "combtm_treeshad05", 4, 68 },
++{ "combtm_treeshad06", 4, 68 },
++{ "temnt5ad", 0, 4 },
++{ "tenmnt4ad", 0, 4 },
++{ "dam_pod2", 0, 4 },
++{ "pumpfirescape", 0, 4 },
++{ "dam_base", 4, 0 },
++{ "dam_pod1", 0, 4 },
++{ "undersubridge1", 0, 4 },
++{ "lodersubridge1", 0, 4 },
++{ "air_smalldetail", 0, 68 },
++{ "parsign2", 0, 4 },
++{ "carparkfence", 0, 4 },
++{ "airportfence4", 0, 4 },
++{ "newairportwall6", 0, 4 },
++{ "airportfence6", 0, 4 },
++{ "airportfence5", 0, 4 },
 diff --git a/utils/ps2import/missions.inc b/utils/ps2import/missions.inc
 new file mode 100644
 index 0000000000000000000000000000000000000000..83e5886008d0c72738546777b158a554a761614b
@@ -3225,10 +3376,10 @@ index 0000000000000000000000000000000000000000..83e5886008d0c72738546777b158a554
 +"ammu_c",
 diff --git a/utils/ps2import/ps2import.cpp b/utils/ps2import/ps2import.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..010479cf584105a54c815d2be2600de9af50a2bf
+index 0000000000000000000000000000000000000000..58caed4c53f7886d73e842e6c0394d4fb4bbf4d4
 --- /dev/null
 +++ b/utils/ps2import/ps2import.cpp
-@@ -0,0 +1,763 @@
+@@ -0,0 +1,804 @@
 +// ps2import: makes a game folder for re3 from a disc image of the PS2 version of
 +// Grand Theft Auto III. No files of the PC version are needed.
 +//
@@ -3259,6 +3410,10 @@ index 0000000000000000000000000000000000000000..010479cf584105a54c815d2be2600de9
 +#include "missions.inc"
 +};
 +static const int NUM_MISSIONS = sizeof(missionNames)/sizeof(missionNames[0]);
++
++static const struct { const char *model; int ps2, pc; } modelFlags[] = {
++#include "flags.inc"
++};
 +
 +[[noreturn]] static void fail(const std::string &s) { throw std::runtime_error(s); }
 +
@@ -3918,6 +4073,42 @@ index 0000000000000000000000000000000000000000..010479cf584105a54c815d2be2600de9
 +	writeFile(out/"data/gta3.dat", city.data(), city.size());
 +}
 +
++/*
++ * The game draws like the PC version, which needs some models marked differently
++ */
++
++static void
++correctFlags(const fs::path &out)
++{
++	Bytes b = readFile(out/"data/maps/gta3.ide");
++	std::string text, line, section;
++	size_t n = 0;
++	for(size_t i = 0; i < b.size(); i++){
++		line += (char)b[i];
++		if(b[i] != '\n' && i+1 < b.size()) continue;
++		std::string l = lower(line);
++		l.erase(std::remove_if(l.begin(), l.end(), [](char c){ return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }), l.end());
++		if(l == "end") section.clear();
++		else if(section.empty()) section = l;
++		else if(section == "objs"){
++			// id, model, txd, meshes, distances, flags
++			size_t p = l.find(','), q = p == l.npos ? p : l.find(',', p+1);
++			if(q != l.npos)
++				for(const auto &f : modelFlags){
++					if(l.compare(p+1, q-p-1, f.model) != 0) continue;
++					size_t last = l.rfind(',')+1, at = line.rfind(',')+1;
++					if(l.substr(last) != std::to_string(f.ps2)) continue;
++					line.replace(line.find_first_of("0123456789", at), l.size()-last, std::to_string(f.pc));
++					n++;
++				}
++		}
++		text += line;
++		line.clear();
++	}
++	writeFile(out/"data/maps/gta3.ide", text.data(), text.size());
++	printf("  %zu models corrected\n", n);
++}
++
 +static bool started;
 +
 +static void
@@ -3961,6 +4152,7 @@ index 0000000000000000000000000000000000000000..010479cf584105a54c815d2be2600de9
 +	convertSounds(disc, out);
 +	printf("Adding what only the PC version has...\n"); fflush(stdout);
 +	splitLists(out);
++	correctFlags(out);
 +	makeAnims(out);
 +	makeTextures(out, gamefiles);
 +	arrangeFont(out);
