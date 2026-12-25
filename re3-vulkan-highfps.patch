@@ -38,10 +38,10 @@ index 5ccf2b4467d611d257688c4d0c0564e6016dc36a..941b0e6fc9108720dcf051274b1a12d7
 +endif()
 diff --git a/docs/fixed30.md b/docs/fixed30.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..c16a5ad6ce942d4775398e871a247af33d138ae5
+index 0000000000000000000000000000000000000000..16d6ce5907d0da141866c1cbf814de6abdd7af00
 --- /dev/null
 +++ b/docs/fixed30.md
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,93 @@
 +# Fixed 30 Hz gameplay experiment
 +
 +Keep the game worktree and the development librw worktree separate. The
@@ -63,10 +63,11 @@ index 0000000000000000000000000000000000000000..c16a5ad6ce942d4775398e871a247af3
 +../build-re3-fixed30-on/re3_fixed30_test
 +```
 +
-+`RE3_FIXED30` defaults to OFF. In the experimental build, turn the in-game
-+frame limiter **off** for fixed simulation and independent presentation.
-+VSync still controls presentation. The ordinary limiter, menus, pause,
-+cutscenes and replay use the original update path. For an unambiguous
++`RE3_FIXED30` defaults to OFF. In the experimental build, set Options >
++Graphics Setup > **Frame Rate** to anything but 30 for fixed simulation and
++independent presentation: 40, 60, 90, 120 or no limit. VSync still controls
++presentation. 30 (the ordinary limiter), menus, pause, cutscenes and replay
++use the original update path. For an unambiguous
 +baseline, build in a separate directory with `-DRE3_FIXED30=OFF`.
 +
 +The first active frame seeds the camera with one game tick. Thereafter the
@@ -134,6 +135,35 @@ index 0000000000000000000000000000000000000000..c16a5ad6ce942d4775398e871a247af3
 +Compare walking, turns, aiming and driving from the same save, check mouse and
 +controller input, pause/resume, cutscenes, camera cuts, loading and frame pacing.
 +Watch for camera-to-player judder and HUD, light or trail changes at high FPS.
+diff --git a/docs/ps2-graphics.md b/docs/ps2-graphics.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..5660676fae0746834334ac085634de3edcf0633c
+--- /dev/null
++++ b/docs/ps2-graphics.md
+@@ -0,0 +1,23 @@
++# PS2 graphics
++
++Options > Graphics Setup > **PS2 Graphics**, with the Vulkan renderer. Off by
++default; kept in `re3.ini` under `[PS2]`. The picture itself is librw-vulkan's
++PS2 mode, which reVC uses too.
++
++| row | what it does |
++|---|---|
++| PS2 Graphics | draws the game at the console's size and puts it on the screen as its video output did |
++| Like the Original PS2 | sets all rows as the console had them, Frame Rate 30 (nothing drawn in between) and the trails too |
++| Frame Rate | the same row as in Graphics Setup |
++| Resolution | 640x448, twice that, or the screen's |
++| Screen Shape | 4:3 or the full screen |
++| TV Softening | blends neighbouring lines, as the console did against flicker |
++| Scaling | smooth or sharp |
++| 16 Bit Colours | a dithered 16-bit frame buffer |
++| PS2 Alpha Test | the console's order of alpha and depth tests |
++| Sharp HUD | the HUD in the screen's resolution, over the finished picture |
++| PS2 Sprite Shapes | lights and other sprites as wide as the original made them |
++| PS2 Car Reflections | the console's reflections on cars; works without the others |
++
++Not done: nothing here was measured on GTA III's PS2 version. The HUD's
++places, the colour filter's exact steps and its models are still PC's.
 diff --git a/src/control/Bridge.cpp b/src/control/Bridge.cpp
 index e873062bb74a848215cdd1deb1d5e35d25f56f82..a0fefddeed1d5dc5b271a6ad030a9ce7ce0c82bb 100644
 --- a/src/control/Bridge.cpp
@@ -955,6 +985,172 @@ index 0000000000000000000000000000000000000000..72754f3650334aa7f29b5f2981c7d790
 +#else
 +#define TRACK_MOVED_ENTITY(e)
 +#endif
+diff --git a/src/core/Frontend.h b/src/core/Frontend.h
+index 6e6c40f7b6e77f8041448541355799fd14853aa3..8a056d0fe3369cbbff07e3c42a0e123d53197eef 100644
+--- a/src/core/Frontend.h
++++ b/src/core/Frontend.h
+@@ -248,0 +249,3 @@ enum eMenuScreen
++#ifdef RW_VULKAN
++	MENUPAGE_PS2_SETTINGS,
++#endif
+diff --git a/src/core/Game.cpp b/src/core/Game.cpp
+index b3dd1edacea6dc0fa4fb7ca49565e15cfd626f44..4ccf0ca23c65981c80e330f6b3b66648a673fa37 100644
+--- a/src/core/Game.cpp
++++ b/src/core/Game.cpp
+@@ -257,0 +258,3 @@ CGame::InitialiseRenderWare(void)
++#ifdef RW_VULKAN
++	CDraw::InitPS2Options();
++#endif
+diff --git a/src/core/MenuScreensCustom.cpp b/src/core/MenuScreensCustom.cpp
+index fc3189a8d9e2fa08735b96dc38e81ef24238654a..4fc1a3c428645b2f7e65d0f237ca3f7e5de4dfce 100644
+--- a/src/core/MenuScreensCustom.cpp
++++ b/src/core/MenuScreensCustom.cpp
+@@ -31,0 +32 @@
++#include "Draw.h"
+@@ -130,0 +132,3 @@ void RestoreDefGraphics(int8 action) {
++		#ifdef RW_VULKAN
++			CDraw::ms_nFrameRateCap = 0;
++		#endif
+@@ -149,0 +154,107 @@ void RestoreDefGraphics(int8 action) {
++#ifdef RW_VULKAN
++// Frame rate: 30 is the game's own limiter, anything else draws between the game's 30 steps
++static const int8 frameRates[] = { 30, 40, 60, 90, 120, 0 };
++
++static int8 GetFrameRate(void) {
++	return CMenuManager::m_PrefsFrameLimiter ? 30 : CDraw::ms_nFrameRateCap;
++}
++
++wchar* FrameRateDraw(bool *disabled, bool userHovering) {
++	static wchar unicodeTemp[8];
++	if (GetFrameRate() == 0)
++		return TheText.Get("FEM_FPM");
++	sprintf(gString, "%d", GetFrameRate());
++	AsciiToUnicode(gString, unicodeTemp);
++	return unicodeTemp;
++}
++
++void FrameRateButtonPress(int8 action) {
++	if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
++		return;
++	int n = ARRAY_SIZE(frameRates), i = 0;
++	while (i < n-1 && frameRates[i] != GetFrameRate())
++		i++;
++	i = (i + (action == FEOPTION_ACTION_LEFT ? n-1 : 1)) % n;
++	CMenuManager::m_PrefsFrameLimiter = frameRates[i] == 30;
++	CDraw::ms_nFrameRateCap = frameRates[i] == 30 ? 0 : frameRates[i];
++	FrontEndMenuManager.SaveSettings();
++}
++
++// Options that only do something while PS2 graphics are on, dark otherwise
++enum { PS2OPT_RESOLUTION, PS2OPT_SHAPE, PS2OPT_SOFTENING, PS2OPT_SCALING, PS2OPT_DITHER, PS2OPT_ALPHATEST, PS2OPT_SHARPHUD, PS2OPT_SPRITES };
++static const struct {
++	int8 *value;
++	const char *texts[3];
++	int8 numTexts;
++} ps2Options[] = {
++	{ &CDraw::ms_nPS2Resolution, { "PS2_R0", "PS2_R1", "PS2_R2" }, 3 },
++	{ &CDraw::ms_nPS2Shape, { "PS2_S0", "PS2_S1" }, 2 },
++	{ &CDraw::ms_nPS2Flicker, { "FEM_OFF", "FEM_ON" }, 2 },
++	{ &CDraw::ms_nPS2Scaling, { "PS2_C0", "PS2_C1" }, 2 },
++	{ &CDraw::ms_nPS2Dither, { "FEM_OFF", "FEM_ON" }, 2 },
++	{ &CDraw::ms_nPS2AlphaTest, { "FEM_OFF", "FEM_ON" }, 2 },
++	{ &CDraw::ms_nPS2SharpHud, { "FEM_OFF", "FEM_ON" }, 2 },
++	{ &CDraw::ms_nPS2Sprites, { "FEM_OFF", "FEM_ON" }, 2 },
++};
++
++template<int N> wchar* PS2OptionDraw(bool *disabled, bool userHovering) {
++	*disabled = !CDraw::ms_nPS2Graphics;
++	return TheText.Get(ps2Options[N].texts[Clamp(*ps2Options[N].value, 0, ps2Options[N].numTexts-1)]);
++}
++
++template<int N> void PS2OptionButtonPress(int8 action) {
++	if (action != FEOPTION_ACTION_SELECT && action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT)
++		return;
++	int n = ps2Options[N].numTexts;
++	*ps2Options[N].value = (Clamp(*ps2Options[N].value, 0, n-1) + (action == FEOPTION_ACTION_LEFT ? n-1 : 1)) % n;
++	CDraw::ApplyPS2Options();
++	FrontEndMenuManager.SaveSettings();
++}
++
++#define PS2_OPTION(text, n, save) MENUACTION_CFO_DYNAMIC, text, { new CCFODynamic(ps2Options[n].value, "PS2", save, PS2OptionDraw<n>, PS2OptionButtonPress<n>) },
++
++void PS2ReflectionsAfterChange(int8 before, int8 after) {
++	CDraw::ApplyPS2Options();
++}
++
++void PS2GraphicsAfterChange(int8 before, int8 after) {
++#ifdef EXTENDED_COLOURFILTER
++	// belongs to it, but can be changed again
++	if (after)
++		CPostFX::EffectSwitch = CPostFX::POSTFX_NORMAL;
++#endif
++	CDraw::ApplyPS2Options();
++	FrontEndMenuManager.SaveSettings();
++}
++
++// The picture and speed of the PS2 version
++void SetOriginalPS2(int8 action) {
++	if (action != FEOPTION_ACTION_SELECT)
++		return;
++	CMenuManager::m_PrefsFrameLimiter = true;
++	CDraw::ms_nFrameRateCap = 0;
++	CDraw::ms_nPS2Graphics = 1;
++	CDraw::ms_nPS2Resolution = CDraw::PS2RES_ORIGINAL;
++	CDraw::ms_nPS2Shape = 1;
++	CDraw::ms_nPS2Flicker = 1;
++	CDraw::ms_nPS2Scaling = 0;
++	CDraw::ms_nPS2Dither = 0;
++	CDraw::ms_nPS2AlphaTest = 1;
++	CDraw::ms_nPS2SharpHud = 1;	// not original, but it has to be readable
++	CDraw::ms_nPS2Sprites = 1;
++	CDraw::ms_nPS2Reflections = 1;
++#ifdef EXTENDED_COLOURFILTER
++	CPostFX::MotionBlurOn = true;	// the trails
++#endif
++#ifdef EXTENDED_PIPELINES
++	// not on the PS2
++	CustomPipes::VehiclePipeSwitch = CustomPipes::VEHICLEPIPE_MATFX;
++	CustomPipes::RimlightEnable = false;
++	CustomPipes::LightmapEnable = false;
++	CustomPipes::GlossEnable = false;
++#endif
++	PS2GraphicsAfterChange(0, 1);
++	FrontEndMenuManager.SetHelperText(0);
++}
++#endif
++
+@@ -895,0 +1007,3 @@ CMenuScreenCustom aScreens[MENUPAGES] = {
++#ifdef RW_VULKAN
++		MENUACTION_CHANGEMENU,	"FET_PS2", { nil, SAVESLOT_NONE, MENUPAGE_PS2_SETTINGS },
++#endif
+@@ -901,0 +1016,3 @@ CMenuScreenCustom aScreens[MENUPAGES] = {
++#ifdef RW_VULKAN
++		MENUACTION_CFO_DYNAMIC,	"FEM_FPS", { new CCFODynamic(&CDraw::ms_nFrameRateCap, "Graphics", "FrameRateCap", FrameRateDraw, FrameRateButtonPress) },
++#else
+@@ -902,0 +1020 @@ CMenuScreenCustom aScreens[MENUPAGES] = {
++#endif
+@@ -916,0 +1035,21 @@ CMenuScreenCustom aScreens[MENUPAGES] = {
++#ifdef RW_VULKAN
++	// MENUPAGE_PS2_SETTINGS
++	{ "FET_PS2", MENUPAGE_GRAPHICS_SETTINGS, MENUPAGE_GRAPHICS_SETTINGS,
++		new CCustomScreenLayout({MENUSPRITE_MAINMENU, 50, 0, 20, FONT_HEADING, FESCREEN_LEFT_ALIGN, true, MEDIUMTEXT_X_SCALE, MEDIUMTEXT_Y_SCALE}), nil,
++
++		MENUACTION_CFO_SELECT,	"FET_PS2", { new CCFOSelect(&CDraw::ms_nPS2Graphics, "PS2", "Graphics", off_on, 2, false, PS2GraphicsAfterChange) },
++		MENUACTION_CFO_DYNAMIC,	"PS2_ORG", { new CCFODynamic(nil, nil, nil, nil, SetOriginalPS2) },
++		MENUACTION_CFO_DYNAMIC,	"FEM_FPS", { new CCFODynamic(nil, nil, nil, FrameRateDraw, FrameRateButtonPress) },
++		PS2_OPTION("PS2_RES", PS2OPT_RESOLUTION, "Resolution")
++		PS2_OPTION("PS2_SHP", PS2OPT_SHAPE, "Shape")
++		PS2_OPTION("PS2_SFT", PS2OPT_SOFTENING, "Softening")
++		PS2_OPTION("PS2_SCL", PS2OPT_SCALING, "SharpScaling")
++		PS2_OPTION("PS2_DTH", PS2OPT_DITHER, "Colours16Bit")
++		PS2_OPTION("PS2_ALP", PS2OPT_ALPHATEST, "AlphaTest")
++		PS2_OPTION("PS2_SHH", PS2OPT_SHARPHUD, "SharpHud")
++		PS2_OPTION("PS2_SPR", PS2OPT_SPRITES, "Sprites")
++		MENUACTION_CFO_SELECT,	"PS2_REF", { new CCFOSelect(&CDraw::ms_nPS2Reflections, "PS2", "Reflections", off_on, 2, false, PS2ReflectionsAfterChange) },
++		MENUACTION_CHANGEMENU,	"FEDS_TB", { nil, SAVESLOT_NONE, MENUPAGE_NONE },
++	},
++#endif
++
 diff --git a/src/core/Radar.cpp b/src/core/Radar.cpp
 index b29c19ebe058c38f6d766a68d42dc371b140a708..6e39a9869c75ddceeb22fbe6d558a46bc993ecd4 100644
 --- a/src/core/Radar.cpp
@@ -1104,7 +1300,7 @@ index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..067433fef66eee9a797a125911f6eaa6
 -#ifdef LIBRW
 +#if defined LIBRW
 diff --git a/src/core/main.cpp b/src/core/main.cpp
-index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..db0d860e19ff2bbf3ead9618df8021af386e70a8 100644
+index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..89d4dfd8272172eac70f7af0559cedab90e425bb 100644
 --- a/src/core/main.cpp
 +++ b/src/core/main.cpp
 @@ -77,0 +78,5 @@
@@ -1113,36 +1309,40 @@ index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..db0d860e19ff2bbf3ead9618df8021af
 +#include "FixedWorld.h"
 +#include "Fixed30.h"
 +#endif
-@@ -1562,2 +1567,4 @@ Render2dStuffAfterFade(void)
+@@ -386,0 +392,3 @@ DoRWStuffEndOfFrame(void)
++#ifdef RW_VULKAN
++	CDraw::EndPS2Frame();
++#endif
+@@ -1562,2 +1570,4 @@ Render2dStuffAfterFade(void)
 -void
 -Idle(void *arg)
 +#ifdef RE3_FIXED30
 +// Menus, loading and replay own their own clocks. Keep the original limiter path.
 +static bool
 +UseFixedGameplay(void)
-@@ -1565,2 +1572,4 @@ Idle(void *arg)
+@@ -1565,2 +1575,4 @@ Idle(void *arg)
 -#ifdef ASPECT_RATIO_SCALE
 -	CDraw::SetAspectRatio(CDraw::FindAspectRatio());
 +	return !FrontEndMenuManager.m_PrefsFrameLimiter && !FrontEndMenuManager.m_bMenuActive &&
 +	       !CTimer::GetIsPaused() && !CCutsceneMgr::IsCutsceneProcessing() &&
 +	       !CReplay::IsPlayingBack() && Scene.camera && RwCameraGetFrame(Scene.camera);
 +}
-@@ -1569 +1578,4 @@ Idle(void *arg)
+@@ -1569 +1581,4 @@ Idle(void *arg)
 -	CTimer::Update();
 +static bool
 +ProcessGameTick(void (*updateTimer)(void))
 +{
 +	updateTimer();
-@@ -1599 +1611 @@ Idle(void *arg)
+@@ -1599 +1614 @@ Idle(void *arg)
 -		return;
 +		return false;
-@@ -1618 +1630 @@ Idle(void *arg)
+@@ -1618 +1633 @@ Idle(void *arg)
 -		return;
 +		return false;
-@@ -1619,0 +1632,2 @@ Idle(void *arg)
+@@ -1619,0 +1635,2 @@ Idle(void *arg)
 +	return !FrontEndMenuManager.m_bWantToRestart && !FOUND_GAME_TO_LOAD;
 +}
-@@ -1621,3 +1635,35 @@ Idle(void *arg)
+@@ -1621,3 +1638,35 @@ Idle(void *arg)
 -	if(FrontEndMenuManager.m_bWantToRestart || FOUND_GAME_TO_LOAD)
 -	{
 -		return;
@@ -1181,15 +1381,19 @@ index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..db0d860e19ff2bbf3ead9618df8021af
 +	}else{
 +		gameplay.reset();
 +		if(!ProcessGameTick(CTimer::Update)) return;
-@@ -1625 +1671,4 @@ Idle(void *arg)
+@@ -1625 +1674,4 @@ Idle(void *arg)
 -	
 +	FixedGameplay::RenderScope renderPose(gameplay);
 +#else
 +	if(!ProcessGameTick(CTimer::Update)) return;
 +#endif
-@@ -1655,0 +1705,3 @@ Idle(void *arg)
+@@ -1655,0 +1708,3 @@ Idle(void *arg)
 +#ifdef RE3_FIXED30
 +		FixedWorld::Scope worldPose(gameplay.active() && !gameplay.stalled(), gameplay.renderAlpha());
++#endif
+@@ -1710,0 +1766,3 @@ Idle(void *arg)
++#ifdef RW_VULKAN
++		CDraw::BeginPS2Hud();
 +#endif
 diff --git a/src/entities/Entity.cpp b/src/entities/Entity.cpp
 index c38f12c7878a2830520a5d95ed5cfb36cda6ac15..239117c015bd514a4116666b2914473379ccfadf 100644
@@ -1406,14 +1610,16 @@ index 957844a5dc438bde3d69f584cc20119bcfb6d5c3..2465e5689e82c758e90e55187cf38cb7
 +	if(CTimer::IsFixedRender()) campos = RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos;
 +#endif
 diff --git a/src/renderer/Coronas.cpp b/src/renderer/Coronas.cpp
-index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..afd4c2c37bbad044af0b539959d4d7324739ecd7 100644
+index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..4f9b79616c559c73f0975802aa3013acf89bfc19 100644
 --- a/src/renderer/Coronas.cpp
 +++ b/src/renderer/Coronas.cpp
 @@ -5,0 +6,3 @@
 +#ifdef RE3_FIXED30
 +#include "Object.h"
 +#endif
-@@ -249,9 +252 @@ CCoronas::Render(void)
+@@ -7,0 +11 @@
++#include "Draw.h"
+@@ -249,9 +253 @@ CCoronas::Render(void)
 -		for(j = 5; j > 0; j--){
 -			aCoronas[i].prevX[j] = aCoronas[i].prevX[j-1];
 -			aCoronas[i].prevY[j] = aCoronas[i].prevY[j-1];
@@ -1424,7 +1630,7 @@ index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..afd4c2c37bbad044af0b539959d4d732
 -		}
 -		aCoronas[i].hasValue[0] = false;
 +		aCoronas[i].BeginStreakDraw(CTimer::GetRenderTicks());
-@@ -265 +260,7 @@ CCoronas::Render(void)
+@@ -265 +261,7 @@ CCoronas::Render(void)
 -		if(!CSprite::CalcScreenCoors(aCoronas[i].coors, &spriteCoors, &spritew, &spriteh, true)){
 +		CVector coors = aCoronas[i].coors;
 +#ifdef RE3_FIXED30
@@ -1433,10 +1639,18 @@ index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..afd4c2c37bbad044af0b539959d4d732
 +			coors = CTimeCycle::GetSunDirection()*150.0f + CVector(RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos);
 +#endif
 +		if(!CSprite::CalcScreenCoors(coors, &spriteCoors, &spritew, &spriteh, true)){
-@@ -532 +533 @@ CCoronas::DoSunAndMoon(void)
+@@ -361,0 +364,2 @@ CCoronas::Render(void)
++					// pixels of the PS2's 448 lines
++					float flareScale = CDraw::PS2Sprites() ? 4.0f*screenh/448.0f : 4.0f;
+@@ -368,2 +372,2 @@ CCoronas::Render(void)
+-							4.0f*flare->size * spritew/spriteh,
+-							4.0f*flare->size,
++							flareScale*flare->size * spritew/spriteh,
++							flareScale*flare->size,
+@@ -532 +536 @@ CCoronas::DoSunAndMoon(void)
 -		float size = ((CGeneral::GetRandomNumber()&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
 +		float size = ((CTimer::VisualRandom(0x434F5200u)&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
-@@ -603,2 +604,9 @@ CEntity::ProcessLightsForEntity(void)
+@@ -603,2 +607,9 @@ CEntity::ProcessLightsForEntity(void)
 -	if(bRenderDamaged || !bIsVisible || GetUp().z < 0.96f)
 -		return;
 +	if(bRenderDamaged || !bIsVisible) return;
@@ -1448,7 +1662,7 @@ index e9f9e662d81bc9e886c61735bec0e7d14ecb8374..afd4c2c37bbad044af0b539959d4d732
 +	}
 +#endif
 +	if(pose.GetUp().z < 0.96f) return;
-@@ -617 +625 @@ CEntity::ProcessLightsForEntity(void)
+@@ -617 +628 @@ CEntity::ProcessLightsForEntity(void)
 -		pos = GetMatrix() * effect->pos;
 +		pos = pose * effect->pos;
 diff --git a/src/renderer/Coronas.h b/src/renderer/Coronas.h
@@ -1474,6 +1688,124 @@ index 46eb4315f10076e99d4d9c308f8af23453588c9f..206a7d66f06f8953f332d4028f70d7d3
 +		hasValue[0] = false;
 +	}
 +
+diff --git a/src/renderer/Draw.cpp b/src/renderer/Draw.cpp
+index f702f188799364445cdec55677ff115bdb295479..356a9c9aed0a51c4fcdb9fb62116a3e95335f200 100644
+--- a/src/renderer/Draw.cpp
++++ b/src/renderer/Draw.cpp
+@@ -31,0 +32,77 @@ bool CDraw::ms_bFixSprites = true;
++#ifdef RW_VULKAN
++int8 CDraw::ms_nFrameRateCap = 0;
++int8 CDraw::ms_nPS2Graphics = 0;
++int8 CDraw::ms_nPS2Resolution = CDraw::PS2RES_ORIGINAL;
++int8 CDraw::ms_nPS2Flicker = 1;
++int8 CDraw::ms_nPS2Shape = 0;
++int8 CDraw::ms_nPS2Scaling = 0;
++int8 CDraw::ms_nPS2Dither = 0;
++int8 CDraw::ms_nPS2AlphaTest = 1;
++int8 CDraw::ms_nPS2SharpHud = 1;
++int8 CDraw::ms_nPS2Sprites = 1;
++int8 CDraw::ms_nPS2Reflections = 1;
++
++void
++CDraw::ApplyPS2Options(void)
++{
++	static const int32 sizes[3][2] = { { 640, 448 }, { 1280, 896 }, { 0, 0 } };
++	int i = Clamp(ms_nPS2Resolution, 0, 2);
++	rw::gl3::PS2Options opt;
++	opt.enabled = ms_nPS2Graphics != 0;
++	opt.width = sizes[i][0];
++	opt.height = sizes[i][1];
++	opt.flicker = ms_nPS2Flicker != 0;
++	opt.dither16 = ms_nPS2Dither != 0;
++	opt.nearest = ms_nPS2Scaling != 0;
++	opt.aspect = ms_nPS2Shape ? 4.0f/3.0f : 0.0f;
++	rw::gl3::setPS2Options(&opt);
++
++	rw::MatFX::envMapApplyLight = ms_nPS2Reflections != 0;
++	rw::MatFX::envMapUseMatColor = ms_nPS2Reflections != 0;
++	rw::MatFX::envMapFlipU = ms_nPS2Reflections != 0;
++}
++
++// When the engine has started
++void
++CDraw::InitPS2Options(void)
++{
++	static bool done;
++	if(!done && getenv("RW_VK_PS2")){	// goes before re3.ini
++		rw::gl3::PS2Options opt;
++		rw::gl3::getPS2Options(&opt);
++		ms_nPS2Graphics = opt.enabled != 0;
++		ms_nPS2Resolution = opt.width == 0 ? PS2RES_SCREEN : opt.width > 640 ? PS2RES_DOUBLE : PS2RES_ORIGINAL;
++		ms_nPS2Flicker = opt.flicker != 0;
++		ms_nPS2Dither = opt.dither16 != 0;
++		ms_nPS2Scaling = opt.nearest != 0;
++	}
++	done = true;
++	ApplyPS2Options();
++}
++
++// A sharp HUD goes on top of the finished picture
++void
++CDraw::BeginPS2Hud(void)
++{
++	if(ms_nPS2SharpHud && PS2Mode())
++		rw::gl3::beginPS2Overlay();
++}
++
++void
++CDraw::EndPS2Frame(void)
++{
++	// from the next frame on
++	rw::gl3::setPS2Menu(FrontEndMenuManager.m_bMenuActive);
++}
++#endif
++
++bool
++CDraw::PS2Mode(void)
++{
++#ifdef RW_VULKAN
++	int32 w, h;
++	return rw::gl3::ps2FrameSize(&w, &h);
++#else
++	return false;
++#endif
++}
+@@ -41,0 +119,2 @@ CDraw::FindAspectRatio(void)
++	if(PS2Letterbox())
++		return 4.0f / 3.0f;
+diff --git a/src/renderer/Draw.h b/src/renderer/Draw.h
+index 8727e0e07273e187420c6073d7dbdb8b760e37f6..2ebfca6e1bedff06c8781d6a77fb0b03e34e71d7 100644
+--- a/src/renderer/Draw.h
++++ b/src/renderer/Draw.h
+@@ -46,0 +47,28 @@ public:
++#ifdef RW_VULKAN
++	static int8 ms_nFrameRateCap;	// when the frame limiter (30) is off. 0: none
++
++	// the PS2 page of the menu
++	enum { PS2RES_ORIGINAL, PS2RES_DOUBLE, PS2RES_SCREEN };
++	static int8 ms_nPS2Graphics;
++	static int8 ms_nPS2Resolution;
++	static int8 ms_nPS2Flicker;
++	static int8 ms_nPS2Shape;	// 0: fill the screen, 1: 4:3
++	static int8 ms_nPS2Scaling;	// 0: smooth, 1: sharp
++	static int8 ms_nPS2Dither;	// 16 bit colours
++	static int8 ms_nPS2AlphaTest;
++	static int8 ms_nPS2SharpHud;	// not blurred with the picture
++	static int8 ms_nPS2Sprites;
++	static int8 ms_nPS2Reflections;	// works without the others
++	static bool PS2AlphaTest(void) { return ms_nPS2AlphaTest && PS2Mode(); }
++	static bool PS2Sprites(void) { return ms_nPS2Sprites && PS2Mode(); }
++	static bool PS2Letterbox(void) { return ms_nPS2Shape && PS2Mode(); }
++	static void InitPS2Options(void);
++	static void ApplyPS2Options(void);
++	static void BeginPS2Hud(void);	// the scene is drawn
++	static void EndPS2Frame(void);	// everything is drawn
++#else
++	static bool PS2AlphaTest(void) { return false; }
++	static bool PS2Sprites(void) { return false; }
++	static bool PS2Letterbox(void) { return false; }
++#endif
++	static bool PS2Mode(void);	// librw's PS2 mode is on
 diff --git a/src/renderer/Hud.cpp b/src/renderer/Hud.cpp
 index bba8c5255b51856e3c8649b92992d9a7b3af9679..818a30ade3445e98f23b1bd1af9f900f07214753 100644
 --- a/src/renderer/Hud.cpp
@@ -1785,6 +2117,14 @@ index 2d9f18b13be5671bb0fa722acf3a22734b6716a8..b65e6e40de435f22ad0ff0826f40e1aa
 +#ifdef RE3_FIXED30
 +	static void BeginFixedTick(bool first);
 +#endif
+diff --git a/src/renderer/Sprite.cpp b/src/renderer/Sprite.cpp
+index 3fef07335e9eb92b50e0d84cd3bd72a9c9327df1..5d94c49a74dd0c9406a63ae2e262ab3c619cfb38 100644
+--- a/src/renderer/Sprite.cpp
++++ b/src/renderer/Sprite.cpp
+@@ -41 +41,2 @@ CSprite::CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh,
+-	*outw = CDraw::ms_bFixSprites ? (fovScale * recip * SCREEN_HEIGHT) : (fovScale * SCREEN_SCALE_AR(recip) * SCREEN_WIDTH);
++	// the original isn't corrected for the aspect ratio
++	*outw = CDraw::ms_bFixSprites && !CDraw::PS2Sprites() ? (fovScale * recip * SCREEN_HEIGHT) : (fovScale * SCREEN_SCALE_AR(recip) * SCREEN_WIDTH);
 diff --git a/src/renderer/WaterLevel.cpp b/src/renderer/WaterLevel.cpp
 index 7001c0cf5cfe9e9f7d6b053ab13dec779c1c6d70..647ff9385e7e04712f1fefdde252bb4f3334d491 100644
 --- a/src/renderer/WaterLevel.cpp
@@ -1816,42 +2156,50 @@ index e57d57d62a98cac3e71abaa6f1553bd448de86b1..492e33bafad6bd03d311131066cbf795
 -		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0){
 +		else if (CTimer::GetRenderTicks() && (CGeneral::GetRandomNumber() & 0xF00) == 0){
 diff --git a/src/rw/RwHelper.cpp b/src/rw/RwHelper.cpp
-index 3559372268e2b3b4f7d8c030c7814be1c491da7a..72ff35d7dc35dca826e580b8d072c1d350805a75 100644
+index 3559372268e2b3b4f7d8c030c7814be1c491da7a..bca91e54d7f19a586617abf38b6bc73b6a5df05b 100644
 --- a/src/rw/RwHelper.cpp
 +++ b/src/rw/RwHelper.cpp
-@@ -9,0 +10,3 @@
+@@ -9,0 +10,4 @@
++#include "Draw.h"
 +#ifdef EXTENDED_COLOURFILTER
 +#include "postfx.h"
 +#endif
-@@ -412,0 +416,5 @@ CameraSize(RwCamera * camera, RwRect * rect,
+@@ -91 +95 @@ DefinedState(void)
+-	rw::SetRenderState(rw::GSALPHATEST, gPS2alphaTest);
++	rw::SetRenderState(rw::GSALPHATEST, gPS2alphaTest || CDraw::PS2AlphaTest());
+@@ -412,0 +417,5 @@ CameraSize(RwCamera * camera, RwRect * rect,
 +#ifdef LIBRW_SDL2
 +				// The compositor's fullscreen drawable can differ from the requested mode.
 +				r.w = origSize.w;
 +				r.h = origSize.h;
 +#else
-@@ -414,0 +423 @@ CameraSize(RwCamera * camera, RwRect * rect,
+@@ -414,0 +424 @@ CameraSize(RwCamera * camera, RwRect * rect,
 +#endif
-@@ -502,0 +512,3 @@ CameraSize(RwCamera * camera, RwRect * rect,
+@@ -502,0 +513,3 @@ CameraSize(RwCamera * camera, RwRect * rect,
 +#ifdef EXTENDED_COLOURFILTER
 +			if(CPostFX::pFrontBuffer || CPostFX::pBackBuffer){
 +#else
-@@ -503,0 +516 @@ CameraSize(RwCamera * camera, RwRect * rect,
+@@ -503,0 +517 @@ CameraSize(RwCamera * camera, RwRect * rect,
 +#endif
 diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
-index bf969bd5627bf413f3821c847b84104759d102a2..fb4038ede4387e25296d79ac5fee98b2f160e63c 100644
+index bf969bd5627bf413f3821c847b84104759d102a2..579a0e7e05743a5252de76af1a6430c2e947bf38 100644
 --- a/src/skel/sdl2/sdl2.cpp
 +++ b/src/skel/sdl2/sdl2.cpp
-@@ -16,0 +17,3 @@ long _dwOperatingSystemVersion;
+@@ -5,0 +6 @@ long _dwOperatingSystemVersion;
++#include <chrono>
+@@ -16,0 +18,3 @@ long _dwOperatingSystemVersion;
 +#ifdef RW_VULKAN
 +#include <SDL_vulkan.h>
 +#endif
-@@ -175 +178,4 @@ psMouseSetPos(RwV2d *pos)
+@@ -31,0 +36 @@ long _dwOperatingSystemVersion;
++#include "Draw.h"
+@@ -175 +180,4 @@ psMouseSetPos(RwV2d *pos)
 -	SDL_WarpMouseInWindow(PSGLOBAL(window), pos->x, pos->y);
 +	int w, h;
 +	SDL_GetWindowSize(PSGLOBAL(window), &w, &h);
 +	if(w > 0 && h > 0 && RsGlobal.width > 0 && RsGlobal.height > 0)
 +		SDL_WarpMouseInWindow(PSGLOBAL(window), pos->x * w / RsGlobal.width, pos->y * h / RsGlobal.height);
-@@ -1002,27 +1008,19 @@ void dummyHandler(int sig){
+@@ -1002,27 +1010,19 @@ void dummyHandler(int sig){
 -void resizeCB(int width, int height) {
 -	/*
 -	* Handle event to ensure window contents are displayed during re-size
@@ -1898,7 +2246,34 @@ index bf969bd5627bf413f3821c847b84104759d102a2..fb4038ede4387e25296d79ac5fee98b2
 +	RsGlobal.maximumHeight = r.h;
 +	if(getenv("RW_VK_TRACE_SIZE"))
 +		fprintf(stderr, "re3 drawable %dx%d, camera %dx%d\n", w, h, r.w, r.h);
-@@ -1180,5 +1178,5 @@ cursorCB(double xpos, double ypos) {
+@@ -1174,0 +1175,26 @@ _InputTranslateShiftKeyUpDown(RsKeyCodes *rs) {
++// Frame limiter with a clock of its own, so that a late frame doesn't delay all that follow
++static bool
++TimeForNextFrame(void)
++{
++	using namespace std::chrono;
++	static steady_clock::time_point next;
++	int rate = CMenuManager::m_PrefsFrameLimiter ? RsGlobal.maxFPS : 0;
++#ifdef RW_VULKAN
++	if(!CMenuManager::m_PrefsFrameLimiter)
++		rate = CDraw::ms_nFrameRateCap;
++#endif
++	if(rate <= 0)
++		return true;
++	steady_clock::duration period = nanoseconds(1000000000LL/rate);
++	steady_clock::time_point now = steady_clock::now();
++	if(next > now + period)	// the rate was changed
++		next = now;
++	if(now < next){
++		if(next - now > milliseconds(2))
++			SDL_Delay(1);
++		return false;
++	}
++	next = now - next > period ? now + period : next + period;
++	return true;
++}
++
+@@ -1180,5 +1206,10 @@ cursorCB(double xpos, double ypos) {
 -	// TODO remove?
 -	//int winw, winh;
 -	//SDL_GetWindowSize(PSGLOBAL(window), &winw, &winh);
@@ -1907,13 +2282,72 @@ index bf969bd5627bf413f3821c847b84104759d102a2..fb4038ede4387e25296d79ac5fee98b2
 +	int w, h;
 +	SDL_GetWindowSize(PSGLOBAL(window), &w, &h);
 +	if(w <= 0 || h <= 0) return;
++	if(CDraw::PS2Letterbox()){
++		double vw = Min((double)w, h*4.0/3.0), vh = Min((double)h, w*3.0/4.0);
++		xpos = Clamp((xpos - (w-vw)/2.0) * w/vw, 0.0, (double)w);
++		ypos = Clamp((ypos - (h-vh)/2.0) * h/vh, 0.0, (double)h);
++	}
 +	FrontEndMenuManager.m_nMouseTempPosX = xpos * RsGlobal.width / w;
 +	FrontEndMenuManager.m_nMouseTempPosY = ypos * RsGlobal.height / h;
-@@ -1297 +1295 @@ main(int argc, char *argv[])
+@@ -1297 +1328 @@ main(int argc, char *argv[])
 -		return 0;
 +		return 1;
-@@ -1417,0 +1416 @@ main(int argc, char *argv[])
+@@ -1417,0 +1449 @@ main(int argc, char *argv[])
 +			syncDrawableSize();
+@@ -1620 +1651,0 @@ main(int argc, char *argv[])
+-						float ms = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
+@@ -1623 +1654 @@ main(int argc, char *argv[])
+-							if (!CMenuManager::m_PrefsFrameLimiter || (1000.0f / (float)RsGlobal.maxFPS) < ms)
++							if (TimeForNextFrame())
+diff --git a/src/text/Text.cpp b/src/text/Text.cpp
+index 08ab0e1e432f7b62eda239aad5b614bde82769bf..5ff8a298f024f10f8dea4bf58f6905c6d81118c6 100644
+--- a/src/text/Text.cpp
++++ b/src/text/Text.cpp
+@@ -9,0 +10 @@
++#include "Font.h"
+@@ -96,0 +98,37 @@ CText::Unload(void)
++#ifdef RW_VULKAN
++// Menu texts that no GXT file has
++static wchar*
++GetBuiltInText(const char *key)
++{
++	static const struct { const char *key, *text; } texts[] = {
++		{ "FEM_FPS", "FRAME RATE" },
++		{ "FEM_FPM", "NO LIMIT" },
++		{ "FET_PS2", "PS2 GRAPHICS" },
++		{ "PS2_RES", "RESOLUTION" },
++		{ "PS2_R0", "640 X 448" },
++		{ "PS2_R1", "1280 X 896" },
++		{ "PS2_R2", "SAME AS SCREEN" },
++		{ "PS2_SHP", "SCREEN SHAPE" },
++		{ "PS2_S0", "FULL SCREEN" },
++		{ "PS2_S1", "4:3" },
++		{ "PS2_SFT", "TV SOFTENING" },
++		{ "PS2_SCL", "SCALING" },
++		{ "PS2_C0", "SMOOTH" },
++		{ "PS2_C1", "SHARP" },
++		{ "PS2_DTH", "16 BIT COLOURS" },
++		{ "PS2_ALP", "PS2 ALPHA TEST" },
++		{ "PS2_SHH", "SHARP HUD" },
++		{ "PS2_SPR", "PS2 SPRITE SHAPES" },
++		{ "PS2_REF", "PS2 CAR REFLECTIONS" },
++		{ "PS2_ORG", "LIKE THE ORIGINAL PS2" },
++	};
++	static wchar buf[ARRAY_SIZE(texts)][32];
++	for(int i = 0; i < (int)ARRAY_SIZE(texts); i++)
++		if(strcmp(key, texts[i].key) == 0){
++			AsciiToUnicode(texts[i].text, buf[i]);
++			return buf[i];
++		}
++	return nil;
++}
++#endif
++
+@@ -99,0 +138,4 @@ CText::Get(const char *key)
++#ifdef RW_VULKAN
++	if(wchar *text = GetBuiltInText(key))
++		return text;
++#endif
 diff --git a/src/vehicles/Automobile.cpp b/src/vehicles/Automobile.cpp
 index 417dd14008b73a62bbbd34624a5792ddb451e743..50e102ac48c1768da71a752bbf04697ed5463e79 100644
 --- a/src/vehicles/Automobile.cpp

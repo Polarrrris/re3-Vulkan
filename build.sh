@@ -20,7 +20,7 @@ done
 patch_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 patch=$patch_dir/re3-vulkan-highfps.patch
 base=ead2747eadbbdbf0e134eea6679364153dd6c4b8
-expected_tree=4859ba8c2b914904449479e64eb8d225cfd1421e
+expected_tree=4a9819373ed0393676748fbeb1717fc4291ff9ea
 librw=5e11c7fa0acab64f05feac6c676edf61254629c7
 [[ -r $patch ]] || { echo "Missing patch: $patch" >&2; exit 1; }
 mkdir -- "$1"
