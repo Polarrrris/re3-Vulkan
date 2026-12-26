@@ -1377,7 +1377,7 @@ index b46a745d8ba1055f2bd6c9fb531ff2c093f8e9fc..9ba8b2ff57297e8988d1cb2d441f05d2
 -	#undef PS2_ALPHA_TEST
 +	// PS2_ALPHA_TEST stays: without it the soft edges of plants hide what is drawn after them
 diff --git a/src/core/main.cpp b/src/core/main.cpp
-index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..89d4dfd8272172eac70f7af0559cedab90e425bb 100644
+index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..e897b7fd92215a2b0668efcac3d085fe84309d7b 100644
 --- a/src/core/main.cpp
 +++ b/src/core/main.cpp
 @@ -77,0 +78,5 @@
@@ -1468,7 +1468,9 @@ index 2a0a77ca95f0fc124fcff85b22e8e6534ec18138..89d4dfd8272172eac70f7af0559cedab
 +#ifdef RE3_FIXED30
 +		FixedWorld::Scope worldPose(gameplay.active() && !gameplay.stalled(), gameplay.renderAlpha());
 +#endif
-@@ -1710,0 +1766,3 @@ Idle(void *arg)
+@@ -1702 +1756,0 @@ Idle(void *arg)
+-		CPostFX::GetBackBuffer(Scene.camera);
+@@ -1710,0 +1765,3 @@ Idle(void *arg)
 +#ifdef RW_VULKAN
 +		CDraw::BeginPS2Hud();
 +#endif
@@ -1550,7 +1552,7 @@ index 2b28cb526f3ee87c6f23c55fe8284460ebc5adca..df38e497934a43df0efc1157db41b1db
 -#ifdef RW_OPENGL
 +#if defined(RW_OPENGL) || defined(RW_VULKAN)
 diff --git a/src/extras/postfx.cpp b/src/extras/postfx.cpp
-index 425a22d444d433b55e0ad525289561fa93a0bb3c..39350e685a3fcf89140dc24a822a46a3daa99327 100644
+index 425a22d444d433b55e0ad525289561fa93a0bb3c..f06a0d2c88f79bc103b364c44d2ae93a317ab713 100644
 --- a/src/extras/postfx.cpp
 +++ b/src/extras/postfx.cpp
 @@ -14,0 +15 @@
@@ -1567,16 +1569,58 @@ index 425a22d444d433b55e0ad525289561fa93a0bb3c..39350e685a3fcf89140dc24a822a46a3
 @@ -197 +198 @@ CPostFX::Close(void)
 -#ifdef RW_OPENGL
 +#if defined(RW_OPENGL) || defined(RW_VULKAN)
-@@ -285 +286 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+@@ -265,0 +267,25 @@ float CPostFX::Intensity = 1.0f;
++// What colourfilterIII.frag does five times, prev = dst*(1-a) + prev*colour*a, only multiplies the picture by a factor
++// as long as nothing is clamped. Blending can do that without a copy of the screen
++static bool
++FilterIsFactor(uint32 a) { return a*CPostFX::Intensity <= 255.0f; }
++
++void
++CPostFX::RenderOverlayFactor(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
++{
++	float alpha = a*Intensity/255.0f;
++	int32 colour[3] = { r, g, b };
++	for(int i = 0; i < 3; i++){
++		float f = 1.0f;
++		for(int j = 0; j < 5; j++)
++			f = 1.0f-alpha + f*colour[i]/255.0f*alpha;
++		colour[i] = f*255.0f + 0.5f;
++	}
++	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
++	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
++	for(int i = 0; i < 4; i++)
++		RwIm2DVertexSetIntRGBA(&Vertex[i], colour[0], colour[1], colour[2], 255);
++	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDZERO);
++	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDSRCCOLOR);
++	RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, Vertex, 4, Index, 6);
++}
++
+@@ -285 +311 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 -#ifdef RW_OPENGL
 +#if defined(RW_OPENGL) || defined(RW_VULKAN)
-@@ -302 +303 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+@@ -302 +328 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 -#ifdef RW_OPENGL
 +#if defined(RW_OPENGL) || defined(RW_VULKAN)
-@@ -312 +313 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+@@ -312 +338 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 -#ifdef RW_OPENGL
 +#if defined(RW_OPENGL) || defined(RW_VULKAN)
-@@ -466,4 +467,7 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
+@@ -337 +363 @@ bool
+-CPostFX::NeedBackBuffer(void)
++CPostFX::NeedBackBuffer(int32 type, uint32 blur)
+@@ -347,4 +373,2 @@ CPostFX::NeedBackBuffer(void)
+-		if(MotionBlurOn)
+-			return false;
+-		else
+-			return true;
++		// the sniper's overlay takes the last frame
++		return !MotionBlurOn && type != MOTION_BLUR_SNIPER && !FilterIsFactor(blur);
+@@ -420 +444 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
+-	if(NeedBackBuffer())
++	if(NeedBackBuffer(type, blur))
+@@ -443,0 +468,2 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
++		}else if(FilterIsFactor(blur)){
++			RenderOverlayFactor(cam, red, green, blue, blur);
+@@ -466,4 +492,7 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
 -		RwRasterPushContext(pFrontBuffer);
 -		RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
 -		RwRasterPopContext();
@@ -1588,11 +1632,27 @@ index 425a22d444d433b55e0ad525289561fa93a0bb3c..39350e685a3fcf89140dc24a822a46a3
 +			RwRasterPopContext();
 +			bJustInitialised = false;
 +		}
+diff --git a/src/extras/postfx.h b/src/extras/postfx.h
+index f8779a6da2fa75e491dc37d7b57b0174b9aad3d2..ddc7f7d7a00d1a813d41e9e63c42cdd4ef0f2789 100644
+--- a/src/extras/postfx.h
++++ b/src/extras/postfx.h
+@@ -27,0 +28 @@ public:
++	static void RenderOverlayFactor(RwCamera *cam, int32 r, int32 g, int32 b, int32 a);
+@@ -30 +31 @@ public:
+-	static bool NeedBackBuffer(void);
++	static bool NeedBackBuffer(int32 type, uint32 blur);
 diff --git a/src/extras/screendroplets.cpp b/src/extras/screendroplets.cpp
-index cc86808fe97bb066bab173ffe14bac3a9e1b8b8f..e44823ca3a03ed318be900c89378b2cb40d2439e 100644
+index cc86808fe97bb066bab173ffe14bac3a9e1b8b8f..993ceea3b5b637f70acc1a56d01e911cea7fae38 100644
 --- a/src/extras/screendroplets.cpp
 +++ b/src/extras/screendroplets.cpp
-@@ -708 +708,24 @@ RenderIndexedPrimitive_UV2(RwPrimitiveType primType, Im2DVertexUV2 *vertices, Rw
+@@ -201,0 +202,6 @@ ScreenDroplets::Render(void)
++	// copying the screen is expensive, above all on handhelds
++	for(drop = &ms_drops[0]; drop < &ms_drops[MAXDROPS] && !drop->active; drop++);
++	if(drop == &ms_drops[MAXDROPS])
++		return;
++	CPostFX::GetBackBuffer(Scene.camera);
++
+@@ -708 +714,24 @@ RenderIndexedPrimitive_UV2(RwPrimitiveType primType, Im2DVertexUV2 *vertices, Rw
 -#ifdef RW_GL3
 +#if defined RW_GL3 && defined RW_VULKAN
 +// librw's Vulkan backend streams the vertices itself
