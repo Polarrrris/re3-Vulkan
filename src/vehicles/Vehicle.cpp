@@ -5,6 +5,7 @@
 #include "Timer.h"
 #include "Pad.h"
 #include "Vehicle.h"
+#include "Camera.h"
 #include "Pools.h"
 #include "HandlingMgr.h"
 #include "CarCtrl.h"
@@ -590,6 +591,32 @@ CVehicle::ProcessBikeWheel(CVector &wheelFwd, CVector &wheelRight, CVector &whee
                            float brake, float adhesion, int8 wheelId, float *wheelSpeed, tWheelState *wheelState, eBikeWheelSpecial special, uint16 wheelStatus)
 {
 	// TODO: mobile code
+}
+
+// Take a detached copy: changing a render-space offset must not write back to RW.
+CMatrix
+CVehicle::GetRenderMatrix(void)
+{
+#ifdef RE3_FIXED30
+	if(CTimer::IsFixedRender() && m_rwObject){
+		RwFrame *root = rwObjectGetParent(m_rwObject);
+		if(root){
+			CMatrix pose(RwFrameGetMatrix(root));
+			pose.Detach();
+			return pose;
+		}
+	}
+#endif
+	return GetMatrix();
+}
+
+CVector
+CVehicle::GetRenderEye(void)
+{
+#ifdef RE3_FIXED30
+	if(CTimer::IsFixedRender()) return RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos;
+#endif
+	return TheCamera.GetPosition();
 }
 
 float

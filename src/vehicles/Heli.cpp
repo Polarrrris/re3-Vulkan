@@ -560,6 +560,9 @@ CHeli::ProcessControl(void)
 void
 CHeli::PreRender(void)
 {
+	// Ground probes and dust only, all of it simulation state.
+	if(!CTimer::GetRenderTicks()) return;
+
 	float angle;
 	uint8 i;
 	CColPoint point;
@@ -628,9 +631,14 @@ CHeli::Render(void)
 	mat.Translate(pos);
 	mat.UpdateRW();
 
-	m_fRotorRotation += 3.14f/6.5f;
-	if(m_fRotorRotation > 6.28f)
-		m_fRotorRotation -= 6.28f;
+#ifdef RE3_FIXED30
+	if(!CTimer::IsFixedRender())
+#endif
+	{
+		m_fRotorRotation += 3.14f/6.5f;
+		if(m_fRotorRotation > 6.28f)
+			m_fRotorRotation -= 6.28f;
+	}
 
 	mat.Attach(RwFrameGetMatrix(m_aHeliNodes[HELI_BACKROTOR]));
 	pos = mat.GetPosition();
@@ -644,18 +652,29 @@ CHeli::Render(void)
 void
 CHeli::PreRenderAlways(void)
 {
-	CVector shadowPos(m_fSearchLightX, m_fSearchLightY, GetPosition().z);
+	CMatrix body = GetRenderMatrix();
+	CVector shadowPos(m_fSearchLightX, m_fSearchLightY, body.GetPosition().z);
 	if(m_fSearchLightIntensity > 0.0f){
 		CShadows::StoreShadowToBeRendered(SHADOWTYPE_ADDITIVE, gpShadowExplosionTex, &shadowPos,
 			6.0f, 0.0f, 0.0f, -6.0f,
 			80*m_fSearchLightIntensity, 80*m_fSearchLightIntensity, 80*m_fSearchLightIntensity, 80*m_fSearchLightIntensity,
 			50.0f, true, 1.0f);
 
-		CVector front = GetMatrix() * CVector(0.0f, 7.0f, 0.0f);
-		CVector toPlayer = FindPlayerCoors() - front;
+		CVector front = body * CVector(0.0f, 7.0f, 0.0f);
+		CVector playerPos = FindPlayerCoors();
+		CVector view = TheCamera.GetForward();
+#ifdef RE3_FIXED30
+		if(CTimer::IsFixedRender()){
+			CEntity *player = FindPlayerEntity();
+			RwFrame *root = player->m_rwObject ? rwObjectGetParent(player->m_rwObject) : nil;
+			if(root) playerPos = RwFrameGetMatrix(root)->pos;
+			view = RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->at;
+		}
+#endif
+		CVector toPlayer = playerPos - front;
 		toPlayer.Normalise();
 		float intensity = m_fSearchLightIntensity*sq(CTimeCycle::GetSpriteBrightness());
-		if(DotProduct(toPlayer, TheCamera.GetForward()) < -0.8f)
+		if(DotProduct(toPlayer, view) < -0.8f)
 			CCoronas::RegisterCorona((uintptr)this, 255*intensity, 255*intensity, 255*intensity, 255,
 				front, 10.0f, 60.0f, CCoronas::TYPE_STAR,
 				CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
@@ -665,8 +684,8 @@ CHeli::PreRenderAlways(void)
 				CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 	}
 
-	CVector back = GetMatrix() * CVector(0.0f, -9.0f, 0.0f);
-	if(CTimer::GetTimeInMilliseconds() & 0x100)
+	CVector back = body * CVector(0.0f, -9.0f, 0.0f);
+	if(CTimer::GetRenderTimeInMilliseconds() & 0x100)
 		CCoronas::RegisterCorona((uintptr)this + 2, 255, 0, 0, 255,
 			back, 1.0f, 60.0f, CCoronas::TYPE_STAR,
 			CCoronas::FLARE_NONE, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);

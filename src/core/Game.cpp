@@ -255,6 +255,9 @@ CGame::InitialiseRenderWare(void)
 #endif
 	rw::RGBA envcol = { 128, 128, 128, 255 };
 	rw::MatFX::envMapColor = envcol;
+#ifdef RW_VULKAN
+	CDraw::InitPS2Options();
+#endif
 #else
 #ifdef PS2_MATFX
 	ReplaceMatFxCallback();

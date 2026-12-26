@@ -440,9 +440,11 @@ void RenderOneRainStreak(CVector pos, CVector unused, int intensity, bool scale,
 	u *= distance_coefficient;
 	v *= distance_coefficient;
 	if (!CTimer::GetIsPaused()) {
-		RandomTex = ((CGeneral::GetRandomNumber() & 255) - 128) * 0.01f;
-		RandomTexX = (CGeneral::GetRandomNumber() & 127) * 0.01f;
-		RandomTexY = (CGeneral::GetRandomNumber() & 127) * 0.01f;
+		// One sample per streak and tick. The vertex count identifies the streak.
+		uint32 salt = 0x5241494Eu + 4u * TempBufferVerticesStored;
+		RandomTex = (int32(CTimer::VisualRandom(salt) & 255) - 128) * 0.01f;
+		RandomTexX = (CTimer::VisualRandom(salt + 1u) & 127) * 0.01f;
+		RandomTexY = (CTimer::VisualRandom(salt + 2u) & 127) * 0.01f;
 	}
 	RwIm3DVertexSetU(&TempBufferRenderVertices[TempBufferVerticesStored + 0], 0.5f * u - RandomTex + RandomTexX);
 	RwIm3DVertexSetV(&TempBufferRenderVertices[TempBufferVerticesStored + 0], -v * 0.5f + RandomTexY);
@@ -469,7 +471,8 @@ void CWeather::RenderRainStreaks(void)
 	TempBufferVerticesStored = 0;
 	for (int i = 0; i < NUM_RAIN_STREAKS; i++) {
 		if (Streaks[i].timer) {
-			float secondsElapsed = (CTimer::GetTimeInMilliseconds() - Streaks[i].timer) / 1024.0f;
+			// The presented time can still precede the tick that spawned the streak.
+			float secondsElapsed = Max(int32(CTimer::GetRenderTimeInMilliseconds() - Streaks[i].timer), 0) / 1024.0f;
 			if (secondsElapsed > STREAK_LIFETIME)
 				Streaks[i].timer = 0;
 			else{
@@ -491,7 +494,7 @@ void CWeather::RenderRainStreaks(void)
 #endif
 			}
 		}
-		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0){
+		else if (CTimer::GetRenderTicks() && (CGeneral::GetRandomNumber() & 0xF00) == 0){
 			// 1/16 probability
 			Streaks[i].direction = CVector(4.0f, 4.0f, -4.0f);
 			Streaks[i].position = 6.0f * TheCamera.GetForward() + TheCamera.GetPosition() + CVector(-1.8f * Streaks[i].direction.x, -1.8f * Streaks[i].direction.y, 8.0f);

@@ -291,22 +291,23 @@ void
 CTrain::PreRender(void)
 {
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
+	CMatrix body = GetRenderMatrix();
 
 	if(m_bIsFirstWagon){
-		CVector lookVector = GetPosition() - TheCamera.GetPosition();
+		CVector lookVector = body.GetPosition() - GetRenderEye();
 		float camDist = lookVector.Magnitude();
 		if(camDist != 0.0f)
 			lookVector *= 1.0f/camDist;
 		else
 			lookVector = CVector(1.0f, 0.0f, 0.0f);
-		float behindness = DotProduct(lookVector, GetForward());
+		float behindness = DotProduct(lookVector, body.GetForward());
 
 		if(behindness < 0.0f){
 			// In front of train
 			CVector lightPos = mi->m_positions[TRAIN_POS_LIGHT_FRONT];
-			CVector lightR = GetMatrix() * lightPos;
+			CVector lightR = body * lightPos;
 			CVector lightL = lightR;
-			lightL -= GetRight()*2.0f*lightPos.x;
+			lightL -= body.GetRight()*2.0f*lightPos.x;
 
 			float intensity = -0.4f*behindness + 0.2f;
 			float size = 1.0f - behindness;
@@ -336,9 +337,9 @@ CTrain::PreRender(void)
 
 	if(m_bIsLastWagon){
 		CVector lightPos = mi->m_positions[TRAIN_POS_LIGHT_REAR];
-		CVector lightR = GetMatrix() * lightPos;
+		CVector lightR = body * lightPos;
 		CVector lightL = lightR;
-		lightL -= GetRight()*2.0f*lightPos.x;
+		lightL -= body.GetRight()*2.0f*lightPos.x;
 
 		CCoronas::RegisterCorona((uintptr)this + 12, 255, 0, 0, 255,
 			lightL, 1.0f, 80.0f,

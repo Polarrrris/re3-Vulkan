@@ -2,6 +2,9 @@
 
 #include "main.h"
 #include "Antennas.h"
+#ifdef RE3_FIXED30
+#include "Timer.h"
+#endif
 
 CAntenna CAntennas::aAntennas[NUMANTENNAS];
 
@@ -55,6 +58,9 @@ CAntennas::RegisterOne(uint32 id, CVector dir, CVector position, float length)
 			for(j = 0; j < 6; j++){
 				aAntennas[i].pos[j] = position + dir*j*aAntennas[i].segmentLength;
 				aAntennas[i].speed[j] = CVector(0.0f, 0.0f, 0.0f);
+#ifdef RE3_FIXED30
+				aAntennas[i].prev[j] = aAntennas[i].pos[j];
+#endif
 			}
 		}
 	}else{
@@ -76,6 +82,16 @@ CAntennas::Render(void)
 		if(!aAntennas[i].active)
 			continue;
 
+		const CVector *pos = aAntennas[i].pos;
+#ifdef RE3_FIXED30
+		CVector shown[6];
+		if(CTimer::IsFixedRender()){
+			for(j = 0; j < 6; j++)
+				shown[j] = aAntennas[i].prev[j] + (pos[j] - aAntennas[i].prev[j])*CTimer::Presentation().alpha;
+			pos = shown;
+		}
+#endif
+
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
 		RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
@@ -85,14 +101,14 @@ CAntennas::Render(void)
 		for(j = 0; j < 5; j++){
 			RwIm3DVertexSetRGBA(&vertexbufferA[0], 200, 200, 200, 100);
 			RwIm3DVertexSetPos(&vertexbufferA[0],
-				aAntennas[i].pos[j].x,
-				aAntennas[i].pos[j].y,
-				aAntennas[i].pos[j].z);
+				pos[j].x,
+				pos[j].y,
+				pos[j].z);
 			RwIm3DVertexSetRGBA(&vertexbufferA[1], 200, 200, 200, 100);
 			RwIm3DVertexSetPos(&vertexbufferA[1],
-				aAntennas[i].pos[j+1].x,
-				aAntennas[i].pos[j+1].y,
-				aAntennas[i].pos[j+1].z);
+				pos[j+1].x,
+				pos[j+1].y,
+				pos[j+1].z);
 
 			// LittleTest();
 			if(RwIm3DTransform(vertexbufferA, 2, nil, 0)){
@@ -112,6 +128,10 @@ CAntenna::Update(CVector dir, CVector basepos)
 {
 	int i;
 
+#ifdef RE3_FIXED30
+	for(i = 0; i < 6; i++)
+		prev[i] = pos[i];
+#endif
 	pos[0] = basepos;
 	pos[1] = basepos + dir*segmentLength;
 

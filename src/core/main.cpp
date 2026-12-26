@@ -75,6 +75,11 @@
 #ifdef USE_OUR_VERSIONING
 #include "GitSHA1.h"
 #endif
+#ifdef RE3_FIXED30
+#include <chrono>
+#include "FixedWorld.h"
+#include "Fixed30.h"
+#endif
 
 GlobalScene Scene;
 
@@ -384,6 +389,9 @@ DoRWStuffEndOfFrame(void)
 	CDebug::DisplayScreenStrings();	// custom
 	CDebug::DebugDisplayTextBuffer();
 	FlushObrsPrintfs();
+#ifdef RW_VULKAN
+	CDraw::EndPS2Frame();
+#endif
 	RwCameraEndUpdate(Scene.camera);
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
@@ -1559,14 +1567,21 @@ Render2dStuffAfterFade(void)
 	POP_RENDERGROUP();
 }
 
-void
-Idle(void *arg)
+#ifdef RE3_FIXED30
+// Menus, loading and replay own their own clocks. Keep the original limiter path.
+static bool
+UseFixedGameplay(void)
 {
-#ifdef ASPECT_RATIO_SCALE
-	CDraw::SetAspectRatio(CDraw::FindAspectRatio());
+	return !FrontEndMenuManager.m_PrefsFrameLimiter && !FrontEndMenuManager.m_bMenuActive &&
+	       !CTimer::GetIsPaused() && !CCutsceneMgr::IsCutsceneProcessing() &&
+	       !CReplay::IsPlayingBack() && Scene.camera && RwCameraGetFrame(Scene.camera);
+}
 #endif
 
-	CTimer::Update();
+static bool
+ProcessGameTick(void (*updateTimer)(void))
+{
+	updateTimer();
 
 	tbInit();
 
@@ -1596,7 +1611,7 @@ Idle(void *arg)
 	}
 
 	if (RsGlobal.quit)
-		return;
+		return false;
 #else
 
 	PUSH_MEMID(MEMID_GAME_PROCESS);
@@ -1615,14 +1630,51 @@ Idle(void *arg)
 	if(CGame::bDemoMode && CTimer::GetTimeInMilliseconds() > (3*60 + 30)*1000 && !CCutsceneMgr::IsCutsceneProcessing()){
 		WANT_TO_LOAD = false;
 		FrontEndMenuManager.m_bWantToRestart = true;
-		return;
+		return false;
 	}
+	return !FrontEndMenuManager.m_bWantToRestart && !FOUND_GAME_TO_LOAD;
+}
 
-	if(FrontEndMenuManager.m_bWantToRestart || FOUND_GAME_TO_LOAD)
-	{
-		return;
+void
+Idle(void *arg)
+{
+#ifdef ASPECT_RATIO_SCALE
+	CDraw::SetAspectRatio(CDraw::FindAspectRatio());
+#endif
+
+#ifdef RE3_FIXED30
+	static FixedGameplay gameplay;
+	if(arg && UseFixedGameplay()){
+		using namespace std::chrono;
+		auto now = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch());
+		unsigned ticks = gameplay.begin(now.count(), RwCameraGetFrame(Scene.camera));
+		if(!ticks){
+			tbInit();
+			CSprite2d::InitPerFrame();
+			CFont::InitPerFrame();
+		}
+		for(unsigned i = 0; i < ticks; i++){
+			C3dMarkers::BeginFixedTick(i == 0);
+			if(i) CShadows::ShadowsStoredToBeRendered = 0;
+			if(!ProcessGameTick(CTimer::UpdateFixed)){
+				gameplay.reset();
+				return;
+			}
+			if(!UseFixedGameplay()){
+				gameplay.reset();
+				break;
+			}
+			bool cut = gameplay.capture(RwCameraGetFrame(Scene.camera), TheCamera.Get_Just_Switched_Status());
+			FixedWorld::capture(cut);
+		}
+	}else{
+		gameplay.reset();
+		if(!ProcessGameTick(CTimer::Update)) return;
 	}
-	
+	FixedGameplay::RenderScope renderPose(gameplay);
+#else
+	if(!ProcessGameTick(CTimer::Update)) return;
+#endif
 	SetLightsWithTimeOfDayColour(Scene.world);
 
 	if(arg == nil)
@@ -1653,6 +1705,9 @@ Idle(void *arg)
 #endif
 		CRenderer::ConstructRenderList();
 		tbEndTimer("CnstrRenderList");
+#ifdef RE3_FIXED30
+		FixedWorld::Scope worldPose(gameplay.active() && !gameplay.stalled(), gameplay.renderAlpha());
+#endif
 
 		tbStartTimer(0, "PreRender");
 		CRenderer::PreRender();
@@ -1699,7 +1754,6 @@ Idle(void *arg)
 		        TheCamera.SetMotionBlurAlpha(150);
 
 #ifdef SCREEN_DROPLETS
-		CPostFX::GetBackBuffer(Scene.camera);
 		ScreenDroplets::Process();
 		ScreenDroplets::Render();
 #endif
@@ -1708,6 +1762,9 @@ Idle(void *arg)
 		TheCamera.RenderMotionBlur();
 		tbEndTimer("RenderMotionBlur");
 
+#ifdef RW_VULKAN
+		CDraw::BeginPS2Hud();
+#endif
 		tbStartTimer(0, "Render2dStuff");
 		Render2dStuff();
 		tbEndTimer("Render2dStuff");

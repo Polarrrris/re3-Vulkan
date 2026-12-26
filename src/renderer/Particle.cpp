@@ -151,6 +151,14 @@ const char CarsplashFiles[][12+1] =
 
 CParticle gParticleArray[MAX_PARTICLES_ON_SCREEN];
 
+#ifdef RE3_FIXED30
+struct ParticlePresentation {
+	CVector previous;
+	float trail, rotation;
+};
+static ParticlePresentation displayParticles[MAX_PARTICLES_ON_SCREEN];
+#endif
+
 RwTexture *gpSmokeTex[MAX_SMOKE_FILES];
 RwTexture *gpSmoke2Tex[MAX_SMOKE2_FILES];
 RwTexture *gpRubberTex[MAX_RUBBER_FILES];
@@ -808,7 +816,7 @@ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVe
 
 CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVector const &vecDir, CEntity *pEntity, float fSize, RwRGBA const &color, int32 nRotationSpeed, int32 nRotation, int32 nCurFrame, int32 nLifeSpan)
 {
-	if ( CTimer::GetIsPaused() )
+	if ( CTimer::GetIsPaused() || !CTimer::GetRenderTicks() )
 		return NULL;
 
 #ifdef PC_PARTICLE
@@ -1030,6 +1038,12 @@ CParticle *CParticle::AddParticle(tParticleType type, CVector const &vecPos, CVe
 	if ( fSize != 0.0f )
 		pParticle->m_fSize = fSize;
 	
+#ifdef RE3_FIXED30
+	// Re-seed recycled slots before linking them into the active list.
+	auto &view = displayParticles[pParticle - gParticleArray];
+	view.previous = pParticle->m_vecPosition;
+	view.trail = view.rotation = 0.0f;
+#endif
 	m_pUnusedListHead = pParticle->m_pNext;
 
 	pParticle->m_pNext = psystem->m_pParticles;
@@ -1069,6 +1083,9 @@ void CParticle::Update()
 		{
 			bRemoveParticle = false;
 
+#ifdef RE3_FIXED30
+			displayParticles[particle - gParticleArray].previous = particle->m_vecPosition;
+#endif
 			CVector moveStep = particle->m_vecPosition + ( particle->m_vecVelocity * CTimer::GetTimeStep() );
 			
 			if (  CTimer::GetTimeInMilliseconds() > particle->m_nTimeWhenWillBeDestroyed || particle->m_nAlpha == 0 )
@@ -1611,7 +1628,13 @@ void CParticle::Render()
 				float w;
 				float h;
 
-				if ( CSprite::CalcScreenCoors(particle->m_vecPosition, &coors, &w, &h, true) )
+				CVector position = particle->m_vecPosition;
+#ifdef RE3_FIXED30
+				auto &view = displayParticles[particle - gParticleArray];
+				if(CTimer::IsFixedRender())
+					position = view.previous + (position - view.previous) * CTimer::Presentation().alpha;
+#endif
+				if ( CSprite::CalcScreenCoors(position, &coors, &w, &h, true) )
 				{
 #ifdef PC_PARTICLE
 					if ( (!particleBanned || SCREEN_WIDTH * fParticleScaleLimit >= w)
@@ -1635,6 +1658,14 @@ void CParticle::Render()
 							float fRotation;
 							float fTrailLength;
 							
+#ifdef RE3_FIXED30
+							if ( !CTimer::GetRenderTicks() )
+							{
+								fTrailLength = view.trail;
+								fRotation = view.rotation;
+							}
+							else
+#endif
 							if ( particle->m_vecScreenPosition.x == 0.0f )
 							{
 								fTrailLength = 0.0f;
@@ -1652,7 +1683,7 @@ void CParticle::Render()
 
 								fTrailLength = fDist;
 								
-								float fRot = Asin(vecDist.x / fDist);
+								float fRot = fDist > 0.0f ? Asin(Clamp(vecDist.x / fDist, -1.0f, 1.0f)) : 0.0f;
 
 								fRotation = fRot;
 
@@ -1666,7 +1697,7 @@ void CParticle::Render()
 								
 								float fSpeed = particle->m_vecVelocity.Magnitude();
 								
-								float fNewTrailLength = fSpeed * CTimer::GetTimeStep() * w * 2.0f;
+								float fNewTrailLength = fSpeed * CTimer::GetEmissionStep() * w * 2.0f;
 								
 								if ( fDist > fNewTrailLength )
 									fTrailLength = fNewTrailLength;
@@ -1683,11 +1714,18 @@ void CParticle::Render()
 									fRotation,
 									particle->m_nAlpha);
 			
-							particle->m_vecScreenPosition = coors;
+							if ( CTimer::GetRenderTicks() )
+							{
+#ifdef RE3_FIXED30
+								view.trail = fTrailLength;
+								view.rotation = fRotation;
+#endif
+								particle->m_vecScreenPosition = coors;
+							}
 						}
 						else if ( psystem->Flags & SPEED_TRAIL )
 						{
-							CVector vecPrevPos = particle->m_vecPosition - particle->m_vecVelocity;
+							CVector vecPrevPos = position - particle->m_vecVelocity;
 							float fRotation;
 							float fTrailLength;
 							
@@ -1703,7 +1741,7 @@ void CParticle::Render()
 								
 								fTrailLength = fDist;
 								
-								float fRot = Asin(vecDist.x / fDist);
+								float fRot = fDist > 0.0f ? Asin(Clamp(vecDist.x / fDist, -1.0f, 1.0f)) : 0.0f;
 								
 								fRotation = fRot;
 								

@@ -450,6 +450,19 @@ CShadows::StoreShadowToBeRendered(uint8 ShadowType, RwTexture *pTexture, CVector
 	}
 }
 
+// Use the presented transform without changing collision or world-sector state.
+static CMatrix
+ShadowTransform(CEntity *entity)
+{
+#ifdef RE3_FIXED30
+	if(CTimer::IsFixedRender() && entity->m_rwObject){
+		RwFrame *frame = rwObjectGetParent(entity->m_rwObject);
+		if(frame) return CMatrix(RwFrameGetMatrix(frame));
+	}
+#endif
+	return entity->GetMatrix();
+}
+
 void
 CShadows::StoreShadowForCar(CAutomobile *pCar)
 {
@@ -457,7 +470,8 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
 
 	if ( CTimeCycle::GetShadowStrength() != 0 )
 	{
-		CVector CarPos = pCar->GetPosition();
+		CMatrix transform = ShadowTransform(pCar);
+		CVector CarPos = transform.GetPosition();
 		float fDistToCamSqr = (CarPos - TheCamera.GetPosition()).MagnitudeSqr2D();
 
 		if ( CCutsceneMgr::IsRunning() )
@@ -489,26 +503,26 @@ CShadows::StoreShadowForCar(CAutomobile *pCar)
 				fVehicleWidth  *= 0.4f;
 			}
 
-			CarPos.x -= pCar->GetForward().x * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
-			CarPos.y -= pCar->GetForward().y * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
+			CarPos.x -= transform.GetForward().x * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
+			CarPos.y -= transform.GetForward().y * ((fVehicleHeight / 2) - pCar->GetColModel()->boundingBox.max.y);
 
-			if ( pCar->GetUp().z > 0.0f )
+			if ( transform.GetUp().z > 0.0f )
 			{
 				StoreShadowToBeRendered(SHADOWTYPE_DARK, gpShadowCarTex, &CarPos,
-					pCar->GetForward().x * (fVehicleHeight / 2),
-					pCar->GetForward().y * (fVehicleHeight / 2),
-					pCar->GetRight().x   * (fVehicleWidth  / 2),
-					pCar->GetRight().y   * (fVehicleWidth  / 2),
+					transform.GetForward().x * (fVehicleHeight / 2),
+					transform.GetForward().y * (fVehicleHeight / 2),
+					transform.GetRight().x   * (fVehicleWidth  / 2),
+					transform.GetRight().y   * (fVehicleWidth  / 2),
 					nColorStrength, nColorStrength, nColorStrength, nColorStrength,
 					4.5f, false, 1.0f);
 			}
 			else
 			{
 				StoreShadowToBeRendered(SHADOWTYPE_DARK, gpShadowCarTex, &CarPos,
-					pCar->GetForward().x * (fVehicleHeight / 2),
-					pCar->GetForward().y * (fVehicleHeight / 2),
-					-pCar->GetRight().x  * (fVehicleWidth  / 2),
-					-pCar->GetRight().y  * (fVehicleWidth  / 2),
+					transform.GetForward().x * (fVehicleHeight / 2),
+					transform.GetForward().y * (fVehicleHeight / 2),
+					-transform.GetRight().x  * (fVehicleWidth  / 2),
+					-transform.GetRight().y  * (fVehicleWidth  / 2),
 					nColorStrength, nColorStrength, nColorStrength, nColorStrength,
 					4.5f, false, 1.0f);
 			}
@@ -585,7 +599,7 @@ CShadows::StoreShadowForPedObject(CEntity *pPedObject, float fDisplacementX, flo
 {
 	ASSERT(pPedObject != NULL);
 
-	CVector PedPos = pPedObject->GetPosition();
+	CVector PedPos = ShadowTransform(pPedObject).GetPosition();
 
 	float fDistToCamSqr = (PedPos - TheCamera.GetPosition()).MagnitudeSqr2D();
 
@@ -1635,6 +1649,7 @@ CShadows::RenderExtraPlayerShadows(void)
 	if ( CTimeCycle::GetLightShadowStrength() != 0 )
 	{
 		CVehicle *pCar = FindPlayerVehicle();
+		CMatrix transform = ShadowTransform(FindPlayerEntity());
 
 		if ( pCar == NULL )
 		{
@@ -1646,7 +1661,7 @@ CShadows::RenderExtraPlayerShadows(void)
 				{
 					if ( CPointLights::aLights[i].castExtraShadows )
 					{
-						CVector vecLight = CPointLights::aLights[i].coors - FindPlayerCoors();
+						CVector vecLight = CPointLights::aLights[i].coors - transform.GetPosition();
 						float fLightDist = vecLight.Magnitude();
 						float fRadius = CPointLights::aLights[i].radius;
 
@@ -1674,7 +1689,7 @@ CShadows::RenderExtraPlayerShadows(void)
 												&fSideX, &fSideY,
 												&fDisplacementX, &fDisplacementY);
 
-							CVector shadowPos = FindPlayerCoors();
+							CVector shadowPos = transform.GetPosition();
 
 							shadowPos.x += fDisplacementX;
 							shadowPos.y += fDisplacementY;
@@ -1702,7 +1717,7 @@ CShadows::RenderExtraPlayerShadows(void)
 						|| 0.0f != CPointLights::aLights[i].green
 						|| 0.0f != CPointLights::aLights[i].blue) )
 					{
-						CVector vecLight = CPointLights::aLights[i].coors - FindPlayerCoors();
+						CVector vecLight = CPointLights::aLights[i].coors - transform.GetPosition();
 						float fLightDist = vecLight.Magnitude();
 						float fRadius = CPointLights::aLights[i].radius;
 
@@ -1723,7 +1738,7 @@ CShadows::RenderExtraPlayerShadows(void)
 							vecLight.y *= fInv;
 							vecLight.z *= fInv;
 
-							CVector shadowPos = pCar->GetPosition();
+							CVector shadowPos = transform.GetPosition();
 
 							shadowPos.x -= vecLight.x * 1.2f;
 							shadowPos.y -= vecLight.y * 1.2f;
@@ -1732,28 +1747,28 @@ CShadows::RenderExtraPlayerShadows(void)
 							float fVehicleHeight  = pCar->GetColModel()->boundingBox.GetSize().y;
 
 							shadowPos.x -= ((fVehicleHeight/2) - pCar->GetColModel()->boundingBox.max.y)
-											* pCar->GetForward().x;
+											* transform.GetForward().x;
 
 							shadowPos.y -= ((fVehicleHeight/2) - pCar->GetColModel()->boundingBox.max.y)
-											* pCar->GetForward().y;
+											* transform.GetForward().y;
 
-							if ( pCar->GetUp().z > 0.0f )
+							if ( transform.GetUp().z > 0.0f )
 							{
 								StoreShadowToBeRendered(SHADOWTYPE_DARK, gpShadowCarTex, &shadowPos,
-									pCar->GetForward().x * (fVehicleHeight/2),
-									pCar->GetForward().y * (fVehicleHeight/2),
-									pCar->GetRight().x   * (fVehicleWidth/3),
-									pCar->GetRight().y   * (fVehicleWidth/3),
+									transform.GetForward().x * (fVehicleHeight/2),
+									transform.GetForward().y * (fVehicleHeight/2),
+									transform.GetRight().x   * (fVehicleWidth/3),
+									transform.GetRight().y   * (fVehicleWidth/3),
 									nColorStrength, 0, 0, 0,
 									4.5f, false, 1.0f);
 							}
 							else
 							{
 								StoreShadowToBeRendered(SHADOWTYPE_DARK, gpShadowCarTex, &shadowPos,
-									pCar->GetForward().x * (fVehicleHeight/2),
-									pCar->GetForward().y * (fVehicleHeight/2),
-									-pCar->GetRight().x  * (fVehicleWidth/2),
-									-pCar->GetRight().y  * (fVehicleWidth/2),
+									transform.GetForward().x * (fVehicleHeight/2),
+									transform.GetForward().y * (fVehicleHeight/2),
+									-transform.GetRight().x  * (fVehicleWidth/2),
+									-transform.GetRight().y  * (fVehicleWidth/2),
 									nColorStrength, 0, 0, 0,
 									4.5f, false, 1.0f);
 							}

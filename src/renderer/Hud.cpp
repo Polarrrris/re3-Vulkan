@@ -906,7 +906,7 @@ void CHud::Draw()
 				TimerOnLastFrame = true;
 
 				if (TimerFlashTimer) {
-					if (++TimerFlashTimer > 50)
+					if ((TimerFlashTimer += CTimer::GetRenderTicks()) > 50)
 						TimerFlashTimer = 0;
 				}
 
@@ -943,7 +943,7 @@ void CHud::Draw()
 				CounterOnLastFrame = true;
 
 				if (CounterFlashTimer) {
-					if (++CounterFlashTimer > 50)
+					if ((CounterFlashTimer += CTimer::GetRenderTicks()) > 50)
 						CounterFlashTimer = 0;
 				}
 
@@ -1538,8 +1538,10 @@ void CHud::DrawAfterFade()
 					OddJob2On = 2;
 				}
 				else {
-					fStep = Min(40.0f, OddJob2XOffset / 6.0f);
-					OddJob2XOffset = OddJob2XOffset - fStep;
+					for(unsigned n = CTimer::GetRenderTicks(); n && OddJob2XOffset > 2.0f; n--){
+						fStep = Min(40.0f, OddJob2XOffset / 6.0f);
+						OddJob2XOffset -= fStep;
+					}
 				}
 				break;
 			case 2:
@@ -1549,9 +1551,10 @@ void CHud::DrawAfterFade()
 				}
 				break;
 			case 3:
-				fStep = Max(30.0f, OddJob2XOffset / 5.0f);
-
-				OddJob2XOffset = OddJob2XOffset - fStep;
+				for(unsigned n = CTimer::GetRenderTicks(); n; n--){
+					fStep = Max(30.0f, OddJob2XOffset / 5.0f);
+					OddJob2XOffset -= fStep;
+				}
 
 				if (OddJob2XOffset < -380.0f) {
 					OddJob2OffTimer = 5000.0f;

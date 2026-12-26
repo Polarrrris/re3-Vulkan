@@ -4,6 +4,7 @@
 #include "RwHelper.h"
 #include "ModelIndices.h"
 #include "Timer.h"
+#include "FixedWorld.h"
 #include "Entity.h"
 #include "Object.h"
 #include "World.h"
@@ -279,6 +280,27 @@ CEntity::UpdateRpHAnim(void)
 }
 #endif
 
+// Keep the visual pickup pose in RW until drawing finishes, not in game state.
+static void
+PreRenderPickup(CEntity *entity, void (*effects)(CEntity *))
+{
+#ifdef RE3_FIXED30
+	if(CTimer::IsFixedRender()){
+		FixedWorld::saveEffect(static_cast<CObject*>(entity));
+		CMatrix saved(entity->GetMatrix());
+		effects(entity);
+		entity->GetMatrix().UpdateRW();
+		entity->UpdateRwFrame();
+		// Assignment would also overwrite the attached RW presentation matrix.
+		entity->GetMatrix().CopyOnlyMatrix(saved);
+		return;
+	}
+#endif
+	effects(entity);
+	entity->GetMatrix().UpdateRW();
+	entity->UpdateRwFrame();
+}
+
 void
 CEntity::PreRender(void)
 {
@@ -296,26 +318,18 @@ CEntity::PreRender(void)
 		break;
 	case ENTITY_TYPE_OBJECT:
 		if(GetModelIndex() == MI_COLLECTABLE1){
-			CPickups::DoCollectableEffects(this);
-			GetMatrix().UpdateRW();
-			UpdateRwFrame();
+			PreRenderPickup(this, CPickups::DoCollectableEffects);
 		}else if(GetModelIndex() == MI_MONEY){
-			CPickups::DoMoneyEffects(this);
-			GetMatrix().UpdateRW();
-			UpdateRwFrame();
+			PreRenderPickup(this, CPickups::DoMoneyEffects);
 		}else if(GetModelIndex() == MI_NAUTICALMINE ||
 		         GetModelIndex() == MI_CARMINE ||
 		         GetModelIndex() == MI_BRIEFCASE){
 			if(((CObject*)this)->bIsPickup){
-				CPickups::DoMineEffects(this);
-				GetMatrix().UpdateRW();
-				UpdateRwFrame();
+				PreRenderPickup(this, CPickups::DoMineEffects);
 			}
 		}else if(IsPickupModel(GetModelIndex())){
 			if(((CObject*)this)->bIsPickup){
-				CPickups::DoPickUpEffects(this);
-				GetMatrix().UpdateRW();
-				UpdateRwFrame();
+				PreRenderPickup(this, CPickups::DoPickUpEffects);
 			}else if(GetModelIndex() == MI_GRENADE){
 				CMotionBlurStreaks::RegisterStreak((uintptr)this,
 					100, 100, 100,
@@ -329,7 +343,7 @@ CEntity::PreRender(void)
 			}
 		}else if(GetModelIndex() == MI_MISSILE){
 			CVector pos = GetPosition();
-			float flicker = (CGeneral::GetRandomNumber() & 0xF)/(float)0x10;
+			float flicker = (CTimer::VisualRandom(uint32(m_randomSeed) ^ 0x4D495301u) & 0xF)/(float)0x10;
 			CShadows::StoreShadowToBeRendered(SHADOWTYPE_ADDITIVE,
 				gpShadowExplosionTex, &pos,
 				8.0f, 0.0f, 0.0f, -8.0f,
@@ -622,19 +636,19 @@ CEntity::ModifyMatrixForTreeInWind(void)
 	CMatrix mat(GetMatrix().m_attachment);
 
 	if(CWeather::Wind >= 0.5){
-		t = m_randomSeed + 16*CTimer::GetTimeInMilliseconds();
+		t = m_randomSeed + 16*CTimer::GetRenderTimeInMilliseconds();
 		f = (t & 0xFFF)/(float)0x1000;
 		flutter = f * WindTabel[(t>>12)+1 & 0xF] +
 			(1.0f - f) * WindTabel[(t>>12) & 0xF] +
 			1.0f;
 		strength = CWeather::Wind < 0.8f ? 0.008f : 0.014f;
 	}else if(CWeather::Wind >= 0.2){
-		t = (uintptr)this + CTimer::GetTimeInMilliseconds();
+		t = (uintptr)this + CTimer::GetRenderTimeInMilliseconds();
 		f = (t & 0xFFF)/(float)0x1000;
 		flutter = Sin(f * 6.28f);
 		strength = 0.008f;
 	}else{
-		t = (uintptr)this + CTimer::GetTimeInMilliseconds();
+		t = (uintptr)this + CTimer::GetRenderTimeInMilliseconds();
 		f = (t & 0xFFF)/(float)0x1000;
 		flutter = Sin(f * 6.28f);
 		strength = 0.005f;
@@ -672,7 +686,7 @@ CEntity::ModifyMatrixForBannerInWind(void)
 	else
 		strength = 0.66f;
 
-	t = ((int)(GetMatrix().GetPosition().x + GetMatrix().GetPosition().y) << 10) + 16*CTimer::GetTimeInMilliseconds();
+	t = ((int)(GetMatrix().GetPosition().x + GetMatrix().GetPosition().y) << 10) + 16*CTimer::GetRenderTimeInMilliseconds();
 	f = (t & 0x7FF)/(float)0x800;
 	flutter = f * BannerWindTabel[(t>>11)+1 & 0x1F] +
 		(1.0f - f) * BannerWindTabel[(t>>11) & 0x1F];

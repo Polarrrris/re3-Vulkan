@@ -7,6 +7,10 @@
 #include "skeleton.h"
 #include "Debug.h"
 #include "MBlur.h"
+#include "Draw.h"
+#ifdef EXTENDED_COLOURFILTER
+#include "postfx.h"
+#endif
 #if !defined(FINAL) || defined(DEBUGMENU)
 #include "rtcharse.h"
 #endif
@@ -88,7 +92,7 @@ DefinedState(void)
 #ifdef LIBRW
 	rw::SetRenderState(rw::ALPHATESTFUNC, rw::ALPHAGREATEREQUAL);
 
-	rw::SetRenderState(rw::GSALPHATEST, gPS2alphaTest);
+	rw::SetRenderState(rw::GSALPHATEST, gPS2alphaTest || CDraw::PS2AlphaTest());
 #else
 	// D3D stuff
 	RwD3D8SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
@@ -410,8 +414,14 @@ CameraSize(RwCamera * camera, RwRect * rect,
 				 */
 
 				r.x = r.y = 0;
+#ifdef LIBRW_SDL2
+				// The compositor's fullscreen drawable can differ from the requested mode.
+				r.w = origSize.w;
+				r.h = origSize.h;
+#else
 				r.w = videoMode.width;
 				r.h = videoMode.height;
+#endif
 				rect = &r;
 			}
 			else
@@ -500,7 +510,11 @@ CameraSize(RwCamera * camera, RwRect * rect,
 			raster->height = zRaster->height = rect->h;
 #endif
 #ifdef FIX_BUGS
+#ifdef EXTENDED_COLOURFILTER
+			if(CPostFX::pFrontBuffer || CPostFX::pBackBuffer){
+#else
 			if(CMBlur::BlurOn){
+#endif
 				CMBlur::MotionBlurClose();
 				CMBlur::MotionBlurOpen(camera);
 			}

@@ -454,9 +454,24 @@ C3dMarker C3dMarkers::m_aMarkerArray[NUM3DMARKERS];
 int32 C3dMarkers::NumActiveMarkers;
 RpClump* C3dMarkers::m_pRpClumpArray[NUMMARKERTYPES];
 
+#ifdef RE3_FIXED30
+static FixedMarkerState markerState[NUM3DMARKERS];
+
+void
+C3dMarkers::BeginFixedTick(bool first)
+{
+	for(int i = 0; i < NUM3DMARKERS; ++i)
+		m_aMarkerArray[i].m_bIsUsed = markerState[i].beginTick(m_aMarkerArray[i].m_bIsUsed, first);
+}
+#endif
+
 void
 C3dMarkers::Init()
 {
+#ifdef RE3_FIXED30
+	for(int i = 0; i < NUM3DMARKERS; i++)
+		markerState[i] = {};
+#endif
 	for (int i = 0; i < NUM3DMARKERS; i++) {
 		m_aMarkerArray[i].m_pAtomic = nil;
 		m_aMarkerArray[i].m_nType = MARKERTYPE_INVALID;
@@ -505,7 +520,12 @@ C3dMarkers::Render()
 	NumActiveMarkers = 0;
 	ActivateDirectional();
 	for (int i = 0; i < NUM3DMARKERS; i++) {
-		if (m_aMarkerArray[i].m_bIsUsed) {
+#ifdef RE3_FIXED30
+		const bool used = markerState[i].draw(m_aMarkerArray[i].m_bIsUsed, CTimer::GetRenderTicks());
+#else
+		const bool used = m_aMarkerArray[i].m_bIsUsed;
+#endif
+		if (used) {
 			if (m_aMarkerArray[i].m_fCameraRange < 120.0f)
 				m_aMarkerArray[i].Render();
 			NumActiveMarkers++;
@@ -577,7 +597,7 @@ C3dMarkers::PlaceMarker(uint32 identifier, uint16 type, CVector &pos, float size
 				pMarker->m_Color.alpha = a;
 			}
 		}
-		float someSin = Sin(TWOPI * (float)((pMarker->m_nPulsePeriod - 1) & (CTimer::GetTimeInMilliseconds() - pMarker->m_nStartTime)) / (float)pMarker->m_nPulsePeriod);
+		float someSin = Sin(TWOPI * (float)((pMarker->m_nPulsePeriod - 1) & (CTimer::GetRenderTimeInMilliseconds() - pMarker->m_nStartTime)) / (float)pMarker->m_nPulsePeriod);
 		pMarker->m_fSize = pMarker->m_fStdSize - pulseFraction * pMarker->m_fStdSize * someSin;
 
 		if (type == MARKERTYPE_ARROW) {
@@ -735,7 +755,7 @@ CBrightLights::Render(void)
 			RenderOutGeometryBuffer();
 
 		int r, g, b, a;
-		float flicker = (CGeneral::GetRandomNumber()&0xFF) * 0.2f;
+		float flicker = (CTimer::VisualRandom(0x42524900u + uint32(i))&0xFF) * 0.2f;
 		switch(aBrightLights[i].m_type){
 		case BRIGHTLIGHT_TRAFFIC_GREEN:
 			r = flicker; g = 255; b = flicker;

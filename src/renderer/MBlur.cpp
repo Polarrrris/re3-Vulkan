@@ -2,6 +2,7 @@
 #define WITHD3D
 #endif
 #include "common.h"
+#include "Timer.h"
 #ifndef LIBRW
 #include <d3d8caps.h>
 #endif
@@ -216,15 +217,19 @@ CMBlur::MotionBlurRender(RwCamera *cam, uint32 red, uint32 green, uint32 blue, u
 		OverlayRender(cam, pFrontBuffer, color, type, bluralpha);
 #else
 	if(BlurOn){
+		// Temporal feedback runs at game cadence, not display cadence.
+		bool refresh = ms_bJustInitialised || CTimer::GetRenderTicks();
 		if(pFrontBuffer){
 			if(ms_bJustInitialised)
 				ms_bJustInitialised = false;
 			else
 				OverlayRender(cam, pFrontBuffer, color, type, bluralpha);
 		}
-		RwRasterPushContext(pFrontBuffer);
-		RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
-		RwRasterPopContext();
+		if(refresh){
+			RwRasterPushContext(pFrontBuffer);
+			RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
+			RwRasterPopContext();
+		}
 	}else{
 		OverlayRender(cam, nil, color, type, bluralpha);
 	}

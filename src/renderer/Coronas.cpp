@@ -3,8 +3,12 @@
 #include "main.h"
 #include "General.h"
 #include "Entity.h"
+#ifdef RE3_FIXED30
+#include "Object.h"
+#endif
 #include "TxdStore.h"
 #include "Camera.h"
+#include "Draw.h"
 #include "Sprite.h"
 #include "Timer.h"
 #include "World.h"
@@ -246,15 +250,7 @@ CCoronas::Render(void)
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
 	for(i = 0; i < NUMCORONAS; i++){
-		for(j = 5; j > 0; j--){
-			aCoronas[i].prevX[j] = aCoronas[i].prevX[j-1];
-			aCoronas[i].prevY[j] = aCoronas[i].prevY[j-1];
-			aCoronas[i].prevRed[j] = aCoronas[i].prevRed[j-1];
-			aCoronas[i].prevGreen[j] = aCoronas[i].prevGreen[j-1];
-			aCoronas[i].prevBlue[j] = aCoronas[i].prevBlue[j-1];
-			aCoronas[i].hasValue[j] = aCoronas[i].hasValue[j-1];
-		}
-		aCoronas[i].hasValue[0] = false;
+		aCoronas[i].BeginStreakDraw(CTimer::GetRenderTicks());
 
 		if(aCoronas[i].id == 0 ||
 		   aCoronas[i].fadeAlpha == 0 && aCoronas[i].alpha == 0)
@@ -262,7 +258,13 @@ CCoronas::Render(void)
 
 		CVector spriteCoors;
 		float spritew, spriteh;
-		if(!CSprite::CalcScreenCoors(aCoronas[i].coors, &spriteCoors, &spritew, &spriteh, true)){
+		CVector coors = aCoronas[i].coors;
+#ifdef RE3_FIXED30
+		// The sun was placed around the tick camera. Keep it fixed in the presented sky.
+		if(CTimer::IsFixedRender() && (aCoronas[i].id == SUN_CORE || aCoronas[i].id == SUN_CORONA))
+			coors = CTimeCycle::GetSunDirection()*150.0f + CVector(RwFrameGetMatrix(RwCameraGetFrame(Scene.camera))->pos);
+#endif
+		if(!CSprite::CalcScreenCoors(coors, &spriteCoors, &spritew, &spriteh, true)){
 			aCoronas[i].offScreen = true;
 			aCoronas[i].sightClear = false;
 		}else{
@@ -359,14 +361,16 @@ CCoronas::Render(void)
 					default: assert(0);
 					}
 
+					// pixels of the PS2's 448 lines
+					float flareScale = CDraw::PS2Sprites() ? 4.0f*screenh/448.0f : 4.0f;
 					for(; flare->texture; flare++){
 						RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gpCoronaTexture[flare->texture + 4]));
 						CSprite::RenderOneXLUSprite(
 							(spriteCoors.x - (screenw/2)) * flare->position + (screenw/2),
 							(spriteCoors.y - (screenh/2)) * flare->position + (screenh/2),
 							spriteCoors.z,
-							4.0f*flare->size * spritew/spriteh,
-							4.0f*flare->size,
+							flareScale*flare->size * spritew/spriteh,
+							flareScale*flare->size,
 							(flare->red * aCoronas[i].red)>>8,
 							(flare->green * aCoronas[i].green)>>8,
 							(flare->blue * aCoronas[i].blue)>>8,
@@ -529,7 +533,7 @@ CCoronas::DoSunAndMoon(void)
 	sunCoors += TheCamera.GetPosition();
 
 	if(CTimeCycle::GetSunDirection().z > -0.2f){
-		float size = ((CGeneral::GetRandomNumber()&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
+		float size = ((CTimer::VisualRandom(0x434F5200u)&0xFF) * 0.005f + 10.0f) * CTimeCycle::GetSunSize();
 		RegisterCorona(SUN_CORE,
 			CTimeCycle::GetSunCoreRed(), CTimeCycle::GetSunCoreGreen(), CTimeCycle::GetSunCoreBlue(),
 			255, sunCoors, size,
@@ -600,8 +604,15 @@ CEntity::ProcessLightsForEntity(void)
 	bool lightOn, lightFlickering;
 	uint32 flashTimer1, flashTimer2, flashTimer3;
 
-	if(bRenderDamaged || !bIsVisible || GetUp().z < 0.96f)
-		return;
+	if(bRenderDamaged || !bIsVisible) return;
+	CMatrix pose(GetMatrix());
+#ifdef RE3_FIXED30
+	if(CTimer::IsFixedRender() && IsObject() && m_rwObject){
+		RwFrame *root = rwObjectGetParent(m_rwObject);
+		if(root) pose.Attach(RwFrameGetMatrix(root));
+	}
+#endif
+	if(pose.GetUp().z < 0.96f) return;
 
 	flashTimer1 = 0;
 	flashTimer2 = 0;
@@ -614,7 +625,7 @@ CEntity::ProcessLightsForEntity(void)
 		if(effect->type != EFFECT_LIGHT)
 			continue;
 
-		pos = GetMatrix() * effect->pos;
+		pos = pose * effect->pos;
 
 		lightOn = false;
 		lightFlickering = false;

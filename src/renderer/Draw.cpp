@@ -29,6 +29,83 @@ bool CDraw::ms_bFixRadar = true;
 #ifdef FIX_SPRITES
 bool CDraw::ms_bFixSprites = true;	
 #endif
+#ifdef RW_VULKAN
+int8 CDraw::ms_nFrameRateCap = 0;
+int8 CDraw::ms_nPS2Graphics = 0;
+int8 CDraw::ms_nPS2Resolution = CDraw::PS2RES_ORIGINAL;
+int8 CDraw::ms_nPS2Flicker = 1;
+int8 CDraw::ms_nPS2Shape = 0;
+int8 CDraw::ms_nPS2Scaling = 0;
+int8 CDraw::ms_nPS2Dither = 0;
+int8 CDraw::ms_nPS2AlphaTest = 1;
+int8 CDraw::ms_nPS2SharpHud = 1;
+int8 CDraw::ms_nPS2Sprites = 1;
+int8 CDraw::ms_nPS2Reflections = 1;
+
+void
+CDraw::ApplyPS2Options(void)
+{
+	static const int32 sizes[3][2] = { { 640, 448 }, { 1280, 896 }, { 0, 0 } };
+	int i = Clamp(ms_nPS2Resolution, 0, 2);
+	rw::gl3::PS2Options opt;
+	opt.enabled = ms_nPS2Graphics != 0;
+	opt.width = sizes[i][0];
+	opt.height = sizes[i][1];
+	opt.flicker = ms_nPS2Flicker != 0;
+	opt.dither16 = ms_nPS2Dither != 0;
+	opt.nearest = ms_nPS2Scaling != 0;
+	opt.aspect = ms_nPS2Shape ? 4.0f/3.0f : 0.0f;
+	rw::gl3::setPS2Options(&opt);
+
+	rw::MatFX::envMapApplyLight = ms_nPS2Reflections != 0;
+	rw::MatFX::envMapUseMatColor = ms_nPS2Reflections != 0;
+	rw::MatFX::envMapFlipU = ms_nPS2Reflections != 0;
+}
+
+// When the engine has started
+void
+CDraw::InitPS2Options(void)
+{
+	static bool done;
+	if(!done && getenv("RW_VK_PS2")){	// goes before re3.ini
+		rw::gl3::PS2Options opt;
+		rw::gl3::getPS2Options(&opt);
+		ms_nPS2Graphics = opt.enabled != 0;
+		ms_nPS2Resolution = opt.width == 0 ? PS2RES_SCREEN : opt.width > 640 ? PS2RES_DOUBLE : PS2RES_ORIGINAL;
+		ms_nPS2Flicker = opt.flicker != 0;
+		ms_nPS2Dither = opt.dither16 != 0;
+		ms_nPS2Scaling = opt.nearest != 0;
+	}
+	done = true;
+	ApplyPS2Options();
+}
+
+// A sharp HUD goes on top of the finished picture
+void
+CDraw::BeginPS2Hud(void)
+{
+	if(ms_nPS2SharpHud && PS2Mode())
+		rw::gl3::beginPS2Overlay();
+}
+
+void
+CDraw::EndPS2Frame(void)
+{
+	// from the next frame on
+	rw::gl3::setPS2Menu(FrontEndMenuManager.m_bMenuActive);
+}
+#endif
+
+bool
+CDraw::PS2Mode(void)
+{
+#ifdef RW_VULKAN
+	int32 w, h;
+	return rw::gl3::ps2FrameSize(&w, &h);
+#else
+	return false;
+#endif
+}
 
 float
 CDraw::FindAspectRatio(void)
@@ -39,6 +116,8 @@ CDraw::FindAspectRatio(void)
 	else
 		return 4.0f/3.0f;
 #else
+	if(PS2Letterbox())
+		return 4.0f / 3.0f;
 	switch (FrontEndMenuManager.m_PrefsUseWideScreen) {
 	case AR_AUTO:
 		return SCREEN_WIDTH / SCREEN_HEIGHT;

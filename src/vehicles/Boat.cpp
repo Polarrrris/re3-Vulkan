@@ -717,7 +717,11 @@ CBoat::Render()
 			RpAtomicRender((RpAtomic*)GetFirstObject(m_aBoatNodes[BOAT_MOVING]));
 		}
 	}
-	m_fMovingRotation += 0.05f;
+#ifdef RE3_FIXED30
+	// FixedWorld turns it once per tick.
+	if(!CTimer::IsFixedRender())
+#endif
+		m_fMovingRotation += 0.05f;
 	((CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex()))->SetVehicleColour(m_currentColour1, m_currentColour2);
 	if (!CVehicle::bWheelsOnlyCheat)
 		CEntity::Render();

@@ -9,6 +9,9 @@ public:
 	float segmentLength;
 	CVector pos[6];
 	CVector speed[6];
+#ifdef RE3_FIXED30
+	CVector prev[6];	// last tick, for presentation
+#endif
 
 	void Update(CVector dir, CVector pos);
 };

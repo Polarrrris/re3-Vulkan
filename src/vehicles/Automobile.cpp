@@ -1240,18 +1240,73 @@ CAutomobile::Teleport(CVector pos)
 }
 
 void
+CAutomobile::AdvanceWheelRotation(void)
+{
+	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
+	CVector front = Multiply3x3(GetMatrix(), CVector(-Sin(m_fSteerAngle), Cos(m_fSteerAngle), 0.0f));
+	for(int i = 0; i < 4; i++){
+		bool isFront = i == CARWHEEL_FRONT_LEFT || i == CARWHEEL_FRONT_RIGHT;
+		if(m_aWheelTimer[i] > 0.0f){
+			CVector point = m_aWheelColPoints[i].point - GetPosition();
+			m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], isFront ? front : GetForward(), GetSpeed(point), 0.5f*mi->m_wheelScale);
+			m_aWheelRotation[i] += m_aWheelSpeed[i];
+		}
+	}
+}
+
+// Simple traffic has no suspension contacts. Synthesize them before wheel
+// integration, using the tick heights rather than a temporary draw sample.
+void
+CAutomobile::UpdateSimpleWheelContacts(void)
+{
+	if(GetStatus() != STATUS_SIMPLE || GetModelIndex() == MI_DODO ||
+	   GetModelIndex() == MI_RCBANDIT) return;
+	const int nodes[] = { CAR_WHEEL_LF, CAR_WHEEL_LB, CAR_WHEEL_RF, CAR_WHEEL_RB };
+	const int wheels[] = { CARWHEEL_FRONT_LEFT, CARWHEEL_REAR_LEFT, CARWHEEL_FRONT_RIGHT, CARWHEEL_REAR_RIGHT };
+	for(unsigned i = 0; i < ARRAY_SIZE(nodes); ++i){
+		RwFrame *frame = m_aCarNodes[nodes[i]];
+		if(!frame) continue;
+		int w = wheels[i];
+		CVector pos = RwFrameGetMatrix(frame)->pos;
+		pos.z = 1.5f*m_aWheelPosition[w];
+		m_aWheelColPoints[w].point = GetMatrix() * pos;
+		m_aWheelColPoints[w].surfaceB = SURFACE_DEFAULT;
+	}
+}
+
+void
+CAutomobile::AdvanceMovingParts(void)
+{
+	// FixedWorld advances once per simulation tick; legacy draws call this inline.
+	if(GetModelIndex() == MI_DODO){
+		if(m_aCarNodes[CAR_WINDSCREEN]){
+			m_fPropellerRotation += m_fGasPedal != 0.0f ? TWOPI/13.0f : TWOPI/26.0f;
+			if(m_fPropellerRotation > TWOPI)
+				m_fPropellerRotation -= TWOPI;
+		}
+	}
+}
+
+void
 CAutomobile::PreRender(void)
 {
-	int i, j, n;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
-	if(GetModelIndex() == MI_RCBANDIT){
+	// Its segments are simulated on registration, so step them once per tick.
+	if(GetModelIndex() == MI_RCBANDIT && CTimer::GetRenderTicks()){
 		CVector pos = GetMatrix() * CVector(0.218f, -0.444f, 0.391f);
 		CAntennas::RegisterOne((uintptr)this, GetUp(), pos, 1.0f);
 	}
 
-	float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward())*180.0f;
+	if(CTimer::GetRenderTicks()) EmitVehicleParticles(mi);
+	RenderVehicleParts(mi);
+}
 
+void
+CAutomobile::EmitVehicleParticles(CVehicleModelInfo *mi)
+{
+	int i, j, n;
+	float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward())*180.0f;
 
 	// Wheel particles
 
@@ -1272,34 +1327,10 @@ CAutomobile::PreRender(void)
 			}
 		}
 	}else{
-		if(GetStatus() == STATUS_SIMPLE){
-			CMatrix mat;
-			CVector pos;
-
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RB]));
-			pos = mat.GetPosition();
-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_REAR_RIGHT];
-			m_aWheelColPoints[CARWHEEL_REAR_RIGHT].point = GetMatrix() * pos;
-			m_aWheelColPoints[CARWHEEL_REAR_RIGHT].surfaceB = SURFACE_DEFAULT;
-
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LB]));
-			pos = mat.GetPosition();
-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_REAR_LEFT];
-			m_aWheelColPoints[CARWHEEL_REAR_LEFT].point = GetMatrix() * pos;
-			m_aWheelColPoints[CARWHEEL_REAR_LEFT].surfaceB = SURFACE_DEFAULT;
-
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
-			pos = mat.GetPosition();
-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_FRONT_RIGHT];
-			m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].point = GetMatrix() * pos;
-			m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].surfaceB = SURFACE_DEFAULT;
-
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LF]));
-			pos = mat.GetPosition();
-			pos.z = 1.5f*m_aWheelPosition[CARWHEEL_FRONT_LEFT];
-			m_aWheelColPoints[CARWHEEL_FRONT_LEFT].point = GetMatrix() * pos;
-			m_aWheelColPoints[CARWHEEL_FRONT_LEFT].surfaceB = SURFACE_DEFAULT;
-		}
+#ifdef RE3_FIXED30
+		if(!CTimer::IsFixedRender())
+#endif
+			UpdateSimpleWheelContacts();
 
 		int drawParticles = Abs(fwdSpeed) < 90.0f;
 		if(GetStatus() == STATUS_SIMPLE || GetStatus() == STATUS_PHYSICS ||
@@ -1481,7 +1512,18 @@ CAutomobile::PreRender(void)
 					CParticle::AddParticle(PARTICLE_EXHAUST_FUMES, pos1, dir);
 		}
 	}
+}
 
+void
+CAutomobile::RenderVehicleParts(CVehicleModelInfo *mi)
+{
+	int i;
+	// Use the same presented pose for the body, lamps and ground projections.
+	CMatrix lights = GetRenderMatrix();
+	CVector eye = GetRenderEye();
+	const CVector &lightFwd = lights.GetForward();
+	const CVector &lightRight = lights.GetRight();
+	const CVector &lightUp = lights.GetUp();
 
 	// Siren and taxi lights
 	switch(GetModelIndex()){
@@ -1546,7 +1588,7 @@ CAutomobile::PreRender(void)
 				b *= f;
 			}
 
-			CVector pos = GetPosition();
+			CVector pos = lights.GetPosition();
 			float angle = (CTimer::GetTimeInMilliseconds() & 0x3FF)*TWOPI/0x3FF;
 			float s = 8.0f*Sin(angle);
 			float c = 8.0f*Cos(angle);
@@ -1554,11 +1596,11 @@ CAutomobile::PreRender(void)
 				&pos, c, s, s, -c, r, g, b, 8.0f);
 
 			CPointLights::AddLight(CPointLights::LIGHT_POINT,
-				pos + GetUp()*2.0f, CVector(0.0f, 0.0f, 0.0f), 12.0f,
+				pos + lightUp*2.0f, CVector(0.0f, 0.0f, 0.0f), 12.0f,
 				r*0.02f, g*0.02f, b*0.02f, CPointLights::FOG_NONE, true);
 
-			pos1 = GetMatrix() * pos1;
-			pos2 = GetMatrix() * pos2;
+			pos1 = lights * pos1;
+			pos2 = lights * pos2;
 
 			for(i = 0; i < 4; i++){
 				uint8 sirenTimer = ((CTimer::GetTimeInMilliseconds() + (i<<6))>>8) & 3;
@@ -1591,9 +1633,9 @@ CAutomobile::PreRender(void)
 
 	case MI_FBICAR:
 		if(m_bSirenOrAlarm){
-			CVector pos = GetMatrix() * CVector(0.4f, 0.6f, 0.3f);
+			CVector pos = lights * CVector(0.4f, 0.6f, 0.3f);
 			if(CTimer::GetTimeInMilliseconds() & 0x100 &&
-			   DotProduct(GetForward(), GetPosition() - TheCamera.GetPosition()) < 0.0f)
+			   DotProduct(lightFwd, lights.GetPosition() - eye) < 0.0f)
 				CCoronas::RegisterCorona((uintptr)this + 21,
 					0, 0, 255, 255,
 					pos, 0.4f, 50.0f,
@@ -1609,7 +1651,7 @@ CAutomobile::PreRender(void)
 	case MI_CABBIE:
 	case MI_BORGNINE:
 		if(bTaxiLight){
-			CVector pos = GetPosition() + GetUp()*0.95f;
+			CVector pos = lights.GetPosition() + lightUp*0.95f;
 			CCoronas::RegisterCorona((uintptr)this + 21,
 				128, 128, 0, 255,
 				pos, 0.8f, 50.0f,
@@ -1635,7 +1677,7 @@ CAutomobile::PreRender(void)
 		CClock::GetHours() < 8 && CClock::GetMinutes() < (m_randomSeed & 0x3F) ||
 		m_randomSeed/50000.0f < CWeather::Foggyness ||
 		m_randomSeed/50000.0f < CWeather::WetRoads;
-	if(shouldLightsBeOn != bLightsOn && GetStatus() != STATUS_WRECKED){
+	if(CTimer::GetRenderTicks() && shouldLightsBeOn != bLightsOn && GetStatus() != STATUS_WRECKED){
 		if(GetStatus() == STATUS_ABANDONED){
 			// Turn off lights on abandoned vehicles only when we they're far away
 			if(bLightsOn &&
@@ -1655,7 +1697,7 @@ CAutomobile::PreRender(void)
 			alarmOff = true;
 	}
 	if(bEngineOn && bLightsOn || alarmOn || alarmOff){
-		CVector lookVector = GetPosition() - TheCamera.GetPosition();
+		CVector lookVector = lights.GetPosition() - eye;
 		float camDist = lookVector.Magnitude();
 		if(camDist != 0.0f)
 			lookVector *= 1.0f/camDist;
@@ -1664,7 +1706,7 @@ CAutomobile::PreRender(void)
 
 		// 1.0 if directly behind car, -1.0 if in front
 		// BUG on PC: Abs of DotProduct is taken
-		float behindness = DotProduct(lookVector, GetForward());
+		float behindness = DotProduct(lookVector, lightFwd);
 		behindness = Clamp(behindness, -1.0f, 1.0f);	// shouldn't be necessary
 		// 0.0 if behind car, PI if in front
 		// Abs not necessary
@@ -1673,9 +1715,9 @@ CAutomobile::PreRender(void)
 		// Headlights
 
 		CVector headLightPos = mi->m_positions[CAR_POS_HEADLIGHTS];
-		CVector lightR = GetMatrix() * headLightPos;
+		CVector lightR = lights * headLightPos;
 		CVector lightL = lightR;
-		lightL -= GetRight()*2.0f*headLightPos.x;
+		lightL -= lightRight*2.0f*headLightPos.x;
 
 		// Headlight coronas
 		if(behindness < 0.0f){
@@ -1756,16 +1798,16 @@ CAutomobile::PreRender(void)
 
 		// bright lights
 		if(Damage.GetLightStatus(VEHLIGHT_FRONT_LEFT) == LIGHT_STATUS_OK && !bNoBrightHeadLights)
-			CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->FrontLights + BRIGHTLIGHT_FRONT);
+			CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->FrontLights + BRIGHTLIGHT_FRONT);
 		if(Damage.GetLightStatus(VEHLIGHT_FRONT_RIGHT) == LIGHT_STATUS_OK && !bNoBrightHeadLights)
-			CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->FrontLights + BRIGHTLIGHT_FRONT);
+			CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->FrontLights + BRIGHTLIGHT_FRONT);
 
 		// Taillights
 
 		CVector tailLightPos = mi->m_positions[CAR_POS_TAILLIGHTS];
-		lightR = GetMatrix() * tailLightPos;
+		lightR = lights * tailLightPos;
 		lightL = lightR;
-		lightL -= GetRight()*2.0f*tailLightPos.x;
+		lightL -= lightRight*2.0f*tailLightPos.x;
 
 		// Taillight coronas
 		if(behindness > 0.0f){
@@ -1828,14 +1870,14 @@ CAutomobile::PreRender(void)
 
 		// bright lights
 		if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK)
-			CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
+			CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
 		if(Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) == LIGHT_STATUS_OK)
-			CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
+			CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
 
 		// Light shadows
 		if(!alarmOff){
-			CVector pos = GetPosition();
-			CVector2D fwd(GetForward());
+			CVector pos = lights.GetPosition();
+			CVector2D fwd(lightFwd);
 			fwd.Normalise();
 			float f = headLightPos.y + 6.0f;
 			pos += CVector(f*fwd.x, f*fwd.y, 2.0f);
@@ -1856,11 +1898,11 @@ CAutomobile::PreRender(void)
 		if(this == FindPlayerVehicle() && !alarmOff){
 			if(Damage.GetLightStatus(VEHLIGHT_FRONT_LEFT) == LIGHT_STATUS_OK ||
 			   Damage.GetLightStatus(VEHLIGHT_FRONT_RIGHT) == LIGHT_STATUS_OK)
-				CPointLights::AddLight(CPointLights::LIGHT_DIRECTIONAL, GetPosition(), GetForward(),
+				CPointLights::AddLight(CPointLights::LIGHT_DIRECTIONAL, lights.GetPosition(), lightFwd,
 					20.0f, 1.0f, 1.0f, 1.0f,
 					FindPlayerVehicle()->m_vecMoveSpeed.MagnitudeSqr2D() < sq(0.45f) ? CPointLights::FOG_NORMAL : CPointLights::FOG_NONE,
 					false);
-			CVector pos = GetPosition() - 4.0f*GetForward();
+			CVector pos = lights.GetPosition() - 4.0f*lightFwd;
 			if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK ||
 			   Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) == LIGHT_STATUS_OK) {
 				if(m_fBrakePedal > 0.0f)
@@ -1877,14 +1919,14 @@ CAutomobile::PreRender(void)
 		// Lights off
 
 		CVector lightPos = mi->m_positions[CAR_POS_TAILLIGHTS];
-		CVector lightR = GetMatrix() * lightPos;
+		CVector lightR = lights * lightPos;
 		CVector lightL = lightR;
-		lightL -= GetRight()*2.0f*lightPos.x;
+		lightL -= lightRight*2.0f*lightPos.x;
 
 		if(m_fBrakePedal > 0.0f || m_fGasPedal < 0.0f){
-			CVector lookVector = GetPosition() - TheCamera.GetPosition();
+			CVector lookVector = lights.GetPosition() - eye;
 			lookVector.Normalise();
-			float behindness = DotProduct(lookVector, GetForward());
+			float behindness = DotProduct(lookVector, lightFwd);
 			if(behindness > 0.0f){
 				if(m_fGasPedal < 0.0f){
 					// reversing
@@ -1899,9 +1941,9 @@ CAutomobile::PreRender(void)
 							CCoronas::TYPE_STAR, CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 							CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 					if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK)
-						CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_FRONT);
+						CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_FRONT);
 					if(Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) == LIGHT_STATUS_OK)
-						CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_FRONT);
+						CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_FRONT);
 				}else{
 					// braking
 					if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK)
@@ -1915,9 +1957,9 @@ CAutomobile::PreRender(void)
 							CCoronas::TYPE_STAR, CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 							CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 					if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK)
-						CBrightLights::RegisterOne(lightL, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
+						CBrightLights::RegisterOne(lightL, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
 					if(Damage.GetLightStatus(VEHLIGHT_REAR_RIGHT) == LIGHT_STATUS_OK)
-						CBrightLights::RegisterOne(lightR, GetUp(), GetRight(), GetForward(), pHandling->RearLights + BRIGHTLIGHT_REAR);
+						CBrightLights::RegisterOne(lightR, lightUp, lightRight, lightFwd, pHandling->RearLights + BRIGHTLIGHT_REAR);
 				}
 			}else{
 				if(Damage.GetLightStatus(VEHLIGHT_REAR_LEFT) == LIGHT_STATUS_OK)
@@ -1941,7 +1983,6 @@ CAutomobile::PreRender(void)
 void
 CAutomobile::Render(void)
 {
-	int i;
 	CMatrix mat;
 	CVector pos;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
@@ -1957,21 +1998,10 @@ CAutomobile::Render(void)
 		m.UpdateRW();
 	}
 
-	CVector contactPoints[4];	// relative to model
-	CVector contactSpeeds[4];	// speed at contact points
-	CVector frontWheelFwd = Multiply3x3(GetMatrix(), CVector(-Sin(m_fSteerAngle), Cos(m_fSteerAngle), 0.0f));
-	CVector rearWheelFwd = GetForward();
-	for(i = 0; i < 4; i++){
-		if (m_aWheelTimer[i] > 0.0f) {
-			contactPoints[i] = m_aWheelColPoints[i].point - GetPosition();
-			contactSpeeds[i] = GetSpeed(contactPoints[i]);
-			if (i == CARWHEEL_FRONT_LEFT || i == CARWHEEL_FRONT_RIGHT)
-				m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], frontWheelFwd, contactSpeeds[i], 0.5f*mi->m_wheelScale);
-			else
-				m_aWheelSpeed[i] = ProcessWheelRotation(m_aWheelState[i], rearWheelFwd, contactSpeeds[i], 0.5f*mi->m_wheelScale);
-			m_aWheelRotation[i] += m_aWheelSpeed[i];
-		}
-	}
+#ifdef RE3_FIXED30
+	if(!CTimer::IsFixedRender())
+#endif
+		AdvanceWheelRotation();
 
 	// Rear right wheel
 	mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RB]));
@@ -2061,9 +2091,10 @@ CAutomobile::Render(void)
 			mat.Translate(pos);
 			mat.UpdateRW();
 
-			m_fPropellerRotation += m_fGasPedal != 0.0f ? TWOPI/13.0f : TWOPI/26.0f;
-			if(m_fPropellerRotation > TWOPI)
-				m_fPropellerRotation -= TWOPI;
+#ifdef RE3_FIXED30
+			if(!CTimer::IsFixedRender())
+#endif
+				AdvanceMovingParts();
 		}
 
 		// Rudder
@@ -4342,6 +4373,12 @@ CAutomobile::ProcessAutoBusDoors(void)
 void
 CAutomobile::ProcessSwingingDoor(int32 component, eDoors door)
 {
+#ifdef RE3_FIXED30
+	// FixedWorld advances side doors, bonnet and boot once per tick before pose capture.
+	if(CTimer::IsFixedRender() &&
+	   ((door >= DOOR_FRONT_LEFT && door <= DOOR_REAR_RIGHT) || door == DOOR_BONNET || door == DOOR_BOOT))
+		return;
+#endif
 	if(Damage.GetDoorStatus(door) != DOOR_STATUS_SWINGING)
 		return;
 

@@ -4,6 +4,7 @@
 #include "Camera.h"
 #include "Renderer.h"
 #include "ModelInfo.h"
+#include "Timer.h"
 #include "custompipes.h"
 
 void
@@ -92,6 +93,8 @@ CSimpleModelInfo::SetLodDistances(float *dist)
 void
 CSimpleModelInfo::IncreaseAlpha(void)
 {
+	// Fade in at game cadence, not once per displayed frame.
+	if(!CTimer::GetRenderTicks()) return;
 	if(m_alpha >= 0xEF)
 		m_alpha = 0xFF;
 	else

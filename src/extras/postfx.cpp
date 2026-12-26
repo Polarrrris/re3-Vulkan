@@ -12,6 +12,7 @@
 #include "Camera.h"
 #include "MBlur.h"
 #include "postfx.h"
+#include "Timer.h"
 
 RwRaster *CPostFX::pFrontBuffer;
 RwRaster *CPostFX::pBackBuffer;
@@ -27,7 +28,7 @@ static RwImVertexIndex Index[6] = { 0, 1, 2, 0, 2, 3 };
 void *colourfilterIII_PS;
 void *contrast_PS;
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 int32 u_blurcolor;
 int32 u_contrastAdd;
 int32 u_contrastMult;
@@ -38,7 +39,7 @@ rw::gl3::Shader *contrast;
 void
 CPostFX::InitOnce(void)
 {
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 	u_blurcolor = rw::gl3::registerUniform("u_blurcolor");
 	u_contrastAdd = rw::gl3::registerUniform("u_contrastAdd");
 	u_contrastMult = rw::gl3::registerUniform("u_contrastMult");
@@ -150,7 +151,7 @@ CPostFX::Open(RwCamera *cam)
 #include "shaders/obj/contrastPS.inc"
 	contrast_PS = rw::d3d::createPixelShader(contrastPS_cso);
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 	using namespace rw::gl3;
 	{
 #include "shaders/obj/im2d_vert.inc"
@@ -194,7 +195,7 @@ CPostFX::Close(void)
 		contrast_PS = nil;
 	}
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 	if(colourFilterIII){
 		colourFilterIII->destroy();
 		colourFilterIII = nil;
@@ -263,6 +264,31 @@ CPostFX::RenderOverlaySniper(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 
 float CPostFX::Intensity = 1.0f;
 
+// What colourfilterIII.frag does five times, prev = dst*(1-a) + prev*colour*a, only multiplies the picture by a factor
+// as long as nothing is clamped. Blending can do that without a copy of the screen
+static bool
+FilterIsFactor(uint32 a) { return a*CPostFX::Intensity <= 255.0f; }
+
+void
+CPostFX::RenderOverlayFactor(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
+{
+	float alpha = a*Intensity/255.0f;
+	int32 colour[3] = { r, g, b };
+	for(int i = 0; i < 3; i++){
+		float f = 1.0f;
+		for(int j = 0; j < 5; j++)
+			f = 1.0f-alpha + f*colour[i]/255.0f*alpha;
+		colour[i] = f*255.0f + 0.5f;
+	}
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	for(int i = 0; i < 4; i++)
+		RwIm2DVertexSetIntRGBA(&Vertex[i], colour[0], colour[1], colour[2], 255);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDZERO);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDSRCCOLOR);
+	RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, Vertex, 4, Index, 6);
+}
+
 void
 CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 {
@@ -282,7 +308,7 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 
 		rw::d3d::im2dOverridePS = contrast_PS;
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 		rw::gl3::im2dOverrideShader = contrast;
 		contrast->use();
 		glUniform3fv(contrast->uniformLocations[u_contrastMult], 1, mult);
@@ -299,7 +325,7 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 		rw::d3d::d3ddevice->SetPixelShaderConstantF(10, blurcolors, 1);
 		rw::d3d::im2dOverridePS = colourfilterIII_PS;
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 		rw::gl3::im2dOverrideShader = colourFilterIII;
 		colourFilterIII->use();
 		glUniform4fv(colourFilterIII->uniformLocations[u_blurcolor], 1, blurcolors);
@@ -309,7 +335,7 @@ CPostFX::RenderOverlayShader(RwCamera *cam, int32 r, int32 g, int32 b, int32 a)
 #ifdef RW_D3D9
 	rw::d3d::im2dOverridePS = nil;
 #endif
-#ifdef RW_OPENGL
+#if defined(RW_OPENGL) || defined(RW_VULKAN)
 	rw::gl3::im2dOverrideShader = nil;
 #endif
 }
@@ -334,7 +360,7 @@ CPostFX::RenderMotionBlur(RwCamera *cam, uint32 blur)
 }
 
 bool
-CPostFX::NeedBackBuffer(void)
+CPostFX::NeedBackBuffer(int32 type, uint32 blur)
 {
 	// Current frame -- needed for non-blur effect
 	switch(EffectSwitch){
@@ -344,10 +370,8 @@ CPostFX::NeedBackBuffer(void)
 	case POSTFX_SIMPLE:
 		return false;
 	case POSTFX_NORMAL:
-		if(MotionBlurOn)
-			return false;
-		else
-			return true;
+		// the sniper's overlay takes the last frame
+		return !MotionBlurOn && type != MOTION_BLUR_SNIPER && !FilterIsFactor(blur);
 	case POSTFX_MOBILE:
 		return true;
 	}
@@ -417,7 +441,7 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
 	assert(pFrontBuffer);
 	assert(pBackBuffer);
 
-	if(NeedBackBuffer())
+	if(NeedBackBuffer(type, blur))
 		GetBackBuffer(cam);
 
 	DefinedState();
@@ -441,6 +465,8 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
 		if(MotionBlurOn){
 			if(!bJustInitialised)
 				RenderOverlayBlur(cam, red, green, blue, blur);
+		}else if(FilterIsFactor(blur)){
+			RenderOverlayFactor(cam, red, green, blue, blur);
 		}else{
 			RenderOverlayShader(cam, red, green, blue, blur);
 		}
@@ -463,10 +489,13 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 
 	if(NeedFrontBuffer(type)){
-		RwRasterPushContext(pFrontBuffer);
-		RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
-		RwRasterPopContext();
-		bJustInitialised = false;
+		// Keep the temporal feedback buffer at game cadence, not display cadence.
+		if(bJustInitialised || CTimer::GetRenderTicks()){
+			RwRasterPushContext(pFrontBuffer);
+			RwRasterRenderFast(RwCameraGetRaster(cam), 0, 0);
+			RwRasterPopContext();
+			bJustInitialised = false;
+		}
 	}else
 		bJustInitialised = true;
 

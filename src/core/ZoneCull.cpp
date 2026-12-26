@@ -55,6 +55,29 @@ CCullZones::Init(void)
 }
 
 
+// The PS2 version's file. Its building pool is full: the last building went into slot 0,
+// which stays empty in our larger pool, where that building has the slot after the others
+#define NUMBUILDINGS_PS2 (4915)
+
+static void
+ConvertPS2Slots(void)
+{
+	int i;
+
+	// slot 0 is always the building's: the treadables start at 1, and compressed indices are never 0
+	for(i = 0; i < NUMZONEINDICES; i++)
+		if(CCullZones::aIndices[i] == 0)
+			CCullZones::aIndices[i] = NUMBUILDINGS_PS2;
+	CCullZones::aPointersToBigBuildingsForBuildings[NUMBUILDINGS_PS2] = CCullZones::aPointersToBigBuildingsForBuildings[0];
+	CCullZones::aPointersToBigBuildingsForBuildings[0] = -1;
+	for(i = 0; i < NUMBUILDINGS; i++)
+		if(CCullZones::aPointersToBigBuildingsForBuildings[i] == 0)
+			CCullZones::aPointersToBigBuildingsForBuildings[i] = NUMBUILDINGS_PS2;
+	for(i = 0; i < NUMTREADABLES; i++)
+		if(CCullZones::aPointersToBigBuildingsForTreadables[i] == 0)
+			CCullZones::aPointersToBigBuildingsForTreadables[i] = NUMBUILDINGS_PS2;
+}
+
 uint16* pTempArrayIndices;
 int TempEntityIndicesUsed;
 
@@ -71,9 +94,17 @@ CCullZones::ResolveVisibilities(void)
 		CFileMgr::Read(fd, (char*)&NumAttributeZones, sizeof(NumAttributeZones));
 		CFileMgr::Read(fd, (char*)aAttributeZones, sizeof(aAttributeZones));
 		CFileMgr::Read(fd, (char*)aIndices, sizeof(aIndices));
-		CFileMgr::Read(fd, (char*)aPointersToBigBuildingsForBuildings, sizeof(aPointersToBigBuildingsForBuildings));
-		CFileMgr::Read(fd, (char*)aPointersToBigBuildingsForTreadables, sizeof(aPointersToBigBuildingsForTreadables));
+		int16 *pointers = new int16[NUMBUILDINGS + NUMTREADABLES];
+		int32 numPointers = CFileMgr::Read(fd, (char*)pointers, (NUMBUILDINGS + NUMTREADABLES)*sizeof(int16))/sizeof(int16);
 		CFileMgr::CloseFile(fd);
+		int32 numBuildings = numPointers == NUMBUILDINGS_PS2 + NUMTREADABLES ? NUMBUILDINGS_PS2 : NUMBUILDINGS;
+		for(int i = 0; i < NUMBUILDINGS; i++)
+			aPointersToBigBuildingsForBuildings[i] = i < numBuildings && i < numPointers ? pointers[i] : -1;
+		for(int i = 0; i < NUMTREADABLES; i++)
+			aPointersToBigBuildingsForTreadables[i] = numBuildings + i < numPointers ? pointers[numBuildings + i] : -1;
+		delete[] pointers;
+		if(numBuildings == NUMBUILDINGS_PS2)
+			ConvertPS2Slots();
 	}else{
 #ifndef MASTER
 		EntityIndicesUsed = 0;

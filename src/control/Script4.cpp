@@ -39,6 +39,7 @@
 #include "World.h"
 #include "Zones.h"
 #include "Wanted.h"
+#include "FixedWorld.h"
 
 int8 CRunningScript::ProcessCommands800To899(int32 command)
 {
@@ -501,6 +502,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 			UpdateCompareFlag(true);
 			return 0;
 		}
+		TRACK_MOVED_ENTITY(pObject);
 		pObject->SetHeading(DEGTORAD(newHeading));
 		pObject->GetMatrix().UpdateRW();
 		pObject->UpdateRwFrame();
@@ -560,6 +562,7 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 			UpdateCompareFlag(true);
 			return 0;
 		}
+		TRACK_MOVED_ENTITY(pObject);
 		pObject->Teleport(newPosition);
 		UpdateCompareFlag(newPosition == posTarget); // using direct comparasion here is fine
 		return 0;

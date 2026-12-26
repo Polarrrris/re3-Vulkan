@@ -12,6 +12,7 @@
 #include "Object.h"
 #include "World.h"
 #include "SaveBuf.h"
+#include "FixedWorld.h"
 
 #define MAX_DISTANCE_TO_FIND_CRANE (10.0f)
 #define CRANE_UPDATE_RADIUS (300.0f)
@@ -382,6 +383,7 @@ void CCrane::Update(void)
 	}
 	float fCos = Cos(m_fHookAngle);
 	float fSin = Sin(m_fHookAngle);
+	TRACK_MOVED_ENTITY(m_pCraneEntity);
 	m_pCraneEntity->GetRight().x = fCos;
 	m_pCraneEntity->GetForward().y = fCos;
 	m_pCraneEntity->GetRight().y = fSin;
@@ -597,6 +599,7 @@ void CCrane::SetHookMatrix()
 {
 	if (m_pHook == nil)
 		return;
+	TRACK_MOVED_ENTITY(m_pHook);
 	m_pHook->SetPosition(m_vecHookCurPos);
 	CVector up(m_vecHookInitPos.x - m_vecHookCurPos.x, m_vecHookInitPos.y - m_vecHookCurPos.y, 20.0f);
 	up.Normalise();

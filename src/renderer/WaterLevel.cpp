@@ -542,7 +542,7 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 	ASSERT( pfOutLevel != nil );
 	*pfOutLevel = ms_aWaterZs[nBlock];
 
-	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
+	float fAngle = (CTimer::GetRenderTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
 	float fWave = Sin
 	(
@@ -1239,7 +1239,7 @@ CWaterLevel::RenderOneFlatExtraHugeWaterPoly(float fX, float fY, float fZ, RwRGB
 void
 CWaterLevel::RenderOneWavySector(float fX, float fY, float fZ, RwRGBA const &color, bool bUnk)
 {
-	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);	
+	float fAngle = (CTimer::GetRenderTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
 	if ( !WavesCalculatedThisFrame )
 	{

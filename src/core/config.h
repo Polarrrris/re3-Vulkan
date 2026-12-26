@@ -308,7 +308,7 @@ enum Config {
 #define DISABLE_VSYNC_ON_TEXTURE_CONVERSION // make texture conversion work faster by disabling vsync
 //#define ANISOTROPIC_FILTERING	// set all textures to max anisotropic filtering
 //#define USE_TEXTURE_POOL
-#ifdef LIBRW
+#if defined LIBRW
 #define EXTENDED_COLOURFILTER		// more options for colour filter (replaces mblur)
 #define EXTENDED_PIPELINES		// custom render pipelines (includes Neo)
 #define SCREEN_DROPLETS			// neo water droplets
@@ -462,7 +462,7 @@ enum Config {
 
 #define SQUEEZE_PERFORMANCE
 #ifdef SQUEEZE_PERFORMANCE
-	#undef PS2_ALPHA_TEST
+	// PS2_ALPHA_TEST stays: without it the soft edges of plants hide what is drawn after them
 	#undef NO_ISLAND_LOADING
 	#undef PS2_AUDIO_CHANNELS
 	#undef EXTENDED_OFFSCREEN_DESPAWN_RANGE
