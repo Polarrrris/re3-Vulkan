@@ -2400,7 +2400,7 @@ index 3559372268e2b3b4f7d8c030c7814be1c491da7a..bca91e54d7f19a586617abf38b6bc73b
 @@ -503,0 +517 @@ CameraSize(RwCamera * camera, RwRect * rect,
 +#endif
 diff --git a/src/skel/sdl2/sdl2.cpp b/src/skel/sdl2/sdl2.cpp
-index bf969bd5627bf413f3821c847b84104759d102a2..579a0e7e05743a5252de76af1a6430c2e947bf38 100644
+index bf969bd5627bf413f3821c847b84104759d102a2..84c0c399c3bfcbb31fb8b0095c11970eadc8afce 100644
 --- a/src/skel/sdl2/sdl2.cpp
 +++ b/src/skel/sdl2/sdl2.cpp
 @@ -5,0 +6 @@ long _dwOperatingSystemVersion;
@@ -2507,14 +2507,18 @@ index bf969bd5627bf413f3821c847b84104759d102a2..579a0e7e05743a5252de76af1a6430c2
 +	}
 +	FrontEndMenuManager.m_nMouseTempPosX = xpos * RsGlobal.width / w;
 +	FrontEndMenuManager.m_nMouseTempPosY = ypos * RsGlobal.height / h;
-@@ -1297 +1328 @@ main(int argc, char *argv[])
+@@ -1205 +1236,2 @@ void inputEventHandler() {
+-    if (SDL_PollEvent(&event)) {
++	// All of them: a stick sends several per frame, and SDL walks through what is left with every look
++	while (SDL_PollEvent(&event)) {
+@@ -1297 +1329 @@ main(int argc, char *argv[])
 -		return 0;
 +		return 1;
-@@ -1417,0 +1449 @@ main(int argc, char *argv[])
+@@ -1417,0 +1450 @@ main(int argc, char *argv[])
 +			syncDrawableSize();
-@@ -1620 +1651,0 @@ main(int argc, char *argv[])
+@@ -1620 +1652,0 @@ main(int argc, char *argv[])
 -						float ms = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
-@@ -1623 +1654 @@ main(int argc, char *argv[])
+@@ -1623 +1655 @@ main(int argc, char *argv[])
 -							if (!CMenuManager::m_PrefsFrameLimiter || (1000.0f / (float)RsGlobal.maxFPS) < ms)
 +							if (TimeForNextFrame())
 diff --git a/src/text/Text.cpp b/src/text/Text.cpp
