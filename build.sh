@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Build in a fresh directory. Never modify an existing checkout or game install.
+# Builds re3 and ps2import from this checkout. Doesn't touch any game folder.
 set -euo pipefail
 
-if (( $# < 1 || $# > 2 )) || [[ -z ${1:-} ]]; then
-    echo "Usage: $0 NEW_DIRECTORY [ON|OFF]" >&2
+if (( $# > 2 )) || [[ ${1:-} == -* ]]; then
+    echo "Usage: $0 [BUILD_DIRECTORY] [ON|OFF]" >&2
+    echo "  ON (default): 30 Hz gameplay with independent rendering, OFF: original timing" >&2
     exit 2
 fi
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+build=${1:-$source_dir/build}
 mode=${2-ON}
 jobs=${JOBS:-4}
-case "$mode" in ON|OFF) ;; *) echo 'Expected ON or OFF for RE3_FIXED30.' >&2; exit 2 ;; esac
+case "$mode" in ON|OFF) ;; *) echo 'Expected ON or OFF.' >&2; exit 2 ;; esac
 if [[ ! $jobs =~ ^[1-9][0-9]*$ ]]; then
     echo 'JOBS must be a positive integer.' >&2
     exit 2
@@ -17,34 +20,11 @@ for tool in git cmake ninja; do
     command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 
-patch_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-patch=$patch_dir/re3-vulkan-highfps.patch
-base=ead2747eadbbdbf0e134eea6679364153dd6c4b8
-expected_tree=00bc75f46130db807bc9b608a3129194a507f8c8
-librw=417d786c6adcb0d38c45956ff1ecc675c9616cf9
-[[ -r $patch ]] || { echo "Missing patch: $patch" >&2; exit 1; }
-mkdir -- "$1"
-cd -- "$1"
-work=$(pwd -P)
-
-echo "Fetching re3 base $base"
-git init -q source
-git -C source fetch --no-tags --depth=1 https://github.com/nosro1/re3.git "$base"
-git -C source checkout -q --detach "$base"
-# The patch omits unchanged upstream context. Require the exact input and output.
-git -C source apply --index --unidiff-zero --whitespace=error-all "$patch"
-git -C source diff --cached --check
-if [[ $(git -C source write-tree) != "$expected_tree" ]]; then
-    echo 'Patched tree does not match the tested revision. Stopping before build.' >&2
-    exit 1
-fi
-git -C source submodule update --init --depth=1 -- vendor/librw
-if [[ $(git -C source/vendor/librw rev-parse HEAD) != "$librw" ]]; then
-    echo 'Unexpected librw revision.' >&2
-    exit 1
+if [[ ! -f $source_dir/vendor/librw/CMakeLists.txt ]]; then
+    git -C "$source_dir" submodule update --init --depth=1 -- vendor/librw
 fi
 
-cmake -S source -B build -G Ninja \
+cmake -S "$source_dir" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_C_FLAGS='-fno-strict-aliasing -fwrapv' \
     -DCMAKE_CXX_FLAGS='-fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks' \
@@ -54,6 +34,6 @@ cmake -S source -B build -G Ninja \
 
 targets=(re3 ps2import)
 if [[ $mode == ON ]]; then targets+=(re3_fixed30_test); fi
-cmake --build build --parallel "$jobs" --target "${targets[@]}"
-if [[ $mode == ON ]]; then ./build/re3_fixed30_test; fi
-printf 'Built RE3_FIXED30=%s: %s/build/src/re3 and build/ps2import\n' "$mode" "$work"
+cmake --build "$build" --parallel "$jobs" --target "${targets[@]}"
+if [[ $mode == ON ]]; then "$build/re3_fixed30_test"; fi
+printf 'Built (RE3_FIXED30=%s):\n  %s/src/re3\n  %s/ps2import\n' "$mode" "$build" "$build"

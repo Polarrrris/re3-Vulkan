@@ -1,33 +1,29 @@
 # re3-Vulkan
 
-Build re3 (GTA III) for Linux with SDL2, [librw-vulkan](https://github.com/Polarrrris/librw-vulkan) and optional **30 Hz gameplay with independent rendering**. The simulation stays at 30 ticks per second while the camera, characters, vehicles and moving parts are interpolated for higher refresh rates. This is the GTA III counterpart of [reVC-Vulkan](https://github.com/Polarrrris/reVC-Vulkan).
+re3 (GTA III, reverse engineered) for Linux with a Vulkan renderer, smooth high refresh rates and an optional PlayStation 2 look. This repository has the **complete source**, including the history of the project it is based on.
 
-This is a patch, a build script and this guide. No game assets, executables or saves are included. You need your own legally obtained copy of the classic GTA III for PC **or PlayStation 2**, not the Definitive Edition.
+- **Vulkan** through [librw-vulkan](https://github.com/Polarrrris/librw-vulkan)
+- **30 Hz gameplay with independent rendering**: the game logic keeps its original rate, while the camera, characters, vehicles and moving parts are interpolated up to the refresh rate of the screen
+- **PS2 graphics** as an option, with a menu page for every part of it
+- **ps2import**: plays from your disc of the **PS2 version**, no PC version needed
 
-**Looking for the R36S / PortMaster package?** Use [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases) instead.
+No game files, executables or saves are included. You need your own copy of the original GTA III for PC or PlayStation 2, not the Definitive Edition.
+
+**Looking for the R36S / PortMaster package?** Use the [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases).
+
+[繁體中文說明](#繁體中文說明)
 
 ## Build on Linux
 
-You need Bash, Git, CMake, Ninja, a C/C++ toolchain, pkg-config and development files for SDL2, OpenAL, mpg123, Vulkan, glslang and SPIRV-Tools. Running the game also requires a Vulkan driver. The script does not install packages, run the game or deploy anything.
+You need Bash, Git, CMake, Ninja, a C/C++ toolchain, pkg-config and development files for SDL2, OpenAL, mpg123, Vulkan, glslang and SPIRV-Tools. Running the game needs a Vulkan driver. The script doesn't install packages or touch any game folder.
 
 ```bash
 git clone https://github.com/Polarrrris/re3-Vulkan.git
 cd re3-Vulkan
-./build.sh ../re3-build ON
+./build.sh
 ```
 
-Choose a **new directory** for each build. The script fetches the pinned upstream sources from GitHub, applies `re3-vulkan-highfps.patch` in a fresh checkout and checks the complete patched Git tree. It then builds the executable and, in `ON` mode, runs the headless regression at 20, 30, 60, 90, 120, 144, 165 and 240 FPS. These tests need no game data or display. Set `JOBS` to change the number of parallel jobs (default 4).
-
-- Executable: `../re3-build/build/src/re3`
-- Import tool for the PS2 version: `../re3-build/build/ps2import`
-- Patched checkout: `../re3-build/source` (changes staged, no commit created)
-- Implementation notes: `../re3-build/source/docs/fixed30.md` and `docs/ps2-graphics.md`
-
-For the original timing with the same Vulkan backend:
-
-```bash
-./build.sh ../re3-build-legacy OFF
-```
+This gets librw, builds `build/src/re3` and `build/ps2import`, and runs the timing tests, which need no game files or display. `./build.sh OTHER_DIRECTORY OFF` builds with the original frame timing instead. Set `JOBS` to choose the number of parallel jobs.
 
 ## Run
 
@@ -36,8 +32,8 @@ For the original timing with the same Vulkan backend:
 Make an image (`.iso`) of your disc, then:
 
 ```bash
-../re3-build/build/ps2import "GTA III.iso" ~/Games/gta3-ps2
-cp ../re3-build/build/src/re3 ~/Games/gta3-ps2/
+./build/ps2import "GTA III.iso" ~/Games/gta3-ps2
+cp build/src/re3 ~/Games/gta3-ps2/
 cd ~/Games/gta3-ps2 && ./re3
 ```
 
@@ -51,7 +47,7 @@ The folder must be new and needs about 1.2 GB. The disc image is only read. No f
 ### With the PC version
 
 1. Make a separate working copy of your game directory. Keep your existing installation, settings and saves backed up.
-2. Merge the **contents** of `../re3-build/source/gamefiles/` into that copy, put the built `re3` in its root and run `./re3` from there.
+2. Merge the **contents** of `gamefiles/` into that copy, put the built `re3` in its root and run `./re3` from there.
 3. In the `ON` build, choose the **Frame Rate** in Options > Graphics Setup: 40, 60, 90, 120 or no limit draws interpolated frames between the 30 steps of the game, 30 draws the steps alone. VSync is independent. Menus, pause, cutscenes and replay use the original update path.
 
 ### Options
@@ -62,27 +58,32 @@ The folder must be new and needs about 1.2 GB. The disc image is only read. No f
 
 Interpolation adds up to one simulation tick of visual latency. Set `RE3_NO_PLAYER_INTERPOLATION=1` to turn it off for the player only.
 
-## Source and verification
+## Origin and credits
 
-| Input | Pinned revision |
-| --- | --- |
-| [nosro1/re3, `sdl2`](https://github.com/nosro1/re3/tree/ead2747eadbbdbf0e134eea6679364153dd6c4b8) | `ead2747eadbbdbf0e134eea6679364153dd6c4b8` |
-| [Polarrrris/librw-vulkan, `vulkan`](https://github.com/Polarrrris/librw-vulkan/tree/417d786c6adcb0d38c45956ff1ecc675c9616cf9) | `417d786c6adcb0d38c45956ff1ecc675c9616cf9` |
-| Expected patched Git tree, including the librw gitlink | `20cb39d6cdeb8fe20d19bd7592a6d5c6568e0c4c` |
+The source is based on [nosro1/re3, `sdl2`](https://github.com/nosro1/re3/tree/ead2747eadbbdbf0e134eea6679364153dd6c4b8) at `ead2747`, the SDL2 version of re3 by aap, erorcun, Fire_Head, Nick007J, Serge, shfil and other contributors. Their commits are part of the history here, and [their README](docs/README-re3.md) has more about the game's options. librw is by aap and contributors, see [its license](https://github.com/Polarrrris/librw-vulkan/blob/vulkan/LICENSE).
 
-The patch already contains the changes of `re3-vulkan.patch` from the PortMaster package. Do not apply it on top of that patch or on a different upstream revision. To apply it by hand, use a fresh checkout of the base commit, run `git apply --index --unidiff-zero --whitespace=error-all /absolute/path/to/re3-vulkan-highfps.patch` and compare `git write-tree` with the value above.
+Up to `02be7227` this repository only had a patch for that source.
 
-Credit to the re3/reVC contributors, the SDL2 port maintainers and the librw contributors. This project is unofficial and does not grant rights to the original game or third-party material.
+The notice of the re3/reVC authors applies here too:
 
-## 繁體中文快速說明
+> We don't feel like we're in a position to give this code a license.\
+> The code should only be used for educational, documentation and modding purposes.\
+> We do not encourage piracy or commercial use.\
+> Please keep derivate work open source and give proper credit.
 
-這裡只有 GTA III(re3)的 Linux Vulkan 高刷新率補丁、建置腳本與說明,不含遊戲本體。PC 版或 PS2 版的遊戲都可以使用。
+This project is unofficial, isn't connected to Rockstar Games or Take-Two, and gives no rights to the original game.
+
+## 繁體中文說明
+
+這是 re3（GTA III 逆向工程版）的完整原始碼，使用 Vulkan 繪圖，支援高更新率，並可選用 PS2 版的畫面風格。這裡不含遊戲檔案，請自備原版遊戲（PC 版或 PS2 版皆可，不是最終版三部曲）。
+
+**建置**：備妥上面列出的開發套件後執行 `./build.sh`，完成後會有 `build/src/re3`（遊戲）與 `build/ps2import`（匯入工具）。
 
 **只有 PS2 版也能玩**:把自己的光碟做成 `.iso`,執行
 
 ```bash
-../re3-build/build/ps2import "GTA III.iso" ~/Games/gta3-ps2
-cp ../re3-build/build/src/re3 ~/Games/gta3-ps2/
+./build/ps2import "GTA III.iso" ~/Games/gta3-ps2
+cp build/src/re3 ~/Games/gta3-ps2/
 cd ~/Games/gta3-ps2 && ./re3
 ```
 
@@ -93,4 +94,4 @@ cd ~/Games/gta3-ps2 && ./re3
 
 **使用 PC 版**:
 
-用上面的指令建置到**全新目錄**,再把 `source/gamefiles/` 的內容合併到遊戲目錄的副本,並將 `re3` 放進副本根目錄執行。`ON` 版在 Options > Graphics Setup 的 **Frame Rate** 選擇幀率:選 40、60、90、120 或不限時,遊戲邏輯仍是每秒 30 步,中間的畫面由補幀產生;選 30 則不補幀。垂直同步可另行設定。同一頁的 **PS2 Graphics** 可開啟 PS2 風格的畫面,**Like the Original PS2** 一次設成原版的樣子(30 幀、不補幀)。`OFF` 版保留原有計時方式。
+複製一份遊戲資料夾，把 `gamefiles/` 的內容合併進去，再放入 `build/src/re3` 執行。`ON` 版在 Options > Graphics Setup 的 **Frame Rate** 選擇幀率:選 40、60、90、120 或不限時,遊戲邏輯仍是每秒 30 步,中間的畫面由補幀產生;選 30 則不補幀。垂直同步可另行設定。同一頁的 **PS2 Graphics** 可開啟 PS2 風格的畫面,**Like the Original PS2** 一次設成原版的樣子(30 幀、不補幀)。`OFF` 版保留原有計時方式。
