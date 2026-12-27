@@ -11,8 +11,6 @@ The models, maps and sounds of the game aren't included, nor its executable. `ga
 
 **Looking for the R36S / PortMaster package?** Use the [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases).
 
-[繁體中文說明](#繁體中文說明)
-
 ## Build on Linux
 
 You need Bash, Git, CMake, Ninja, a C/C++ toolchain, pkg-config and development files for SDL2, OpenAL, mpg123, Vulkan, glslang and SPIRV-Tools. Running the game needs a Vulkan driver. The script doesn't install packages or touch any game folder.
@@ -72,26 +70,3 @@ The notice of the re3/reVC authors applies here too:
 > Please keep derivate work open source and give proper credit.
 
 This project is unofficial, isn't connected to Rockstar Games or Take-Two, and gives no rights to the original game.
-
-## 繁體中文說明
-
-這是 re3（GTA III 逆向工程版）的完整原始碼，使用 Vulkan 繪圖，支援高更新率，並可選用 PS2 版的畫面風格。這裡不含遊戲的模型、地圖、聲音與執行檔；`gamefiles/` 是 re3 專案原有的附加檔案，其中的文字、一份任務腳本與少數貼圖是以原版遊戲為基礎修改的。請自備原版遊戲（PC 版或 PS2 版皆可，不是最終版三部曲）。
-
-**建置**：備妥上面列出的開發套件後執行 `./build.sh`，完成後會有 `build/src/re3`（遊戲）與 `build/ps2import`（匯入工具）。
-
-**只有 PS2 版也能玩**:把自己的光碟做成 `.iso`,執行
-
-```bash
-./build/ps2import "GTA III.iso" ~/Games/gta3-ps2
-cp build/src/re3 ~/Games/gta3-ps2/
-cd ~/Games/gta3-ps2 && ./re3
-```
-
-- 目標必須是新資料夾,約需 1.2 GB;光碟映像只會被讀取,不需要 PC 版的檔案。
-- 只測試過美版(SLUS-20062)。
-- 模型、貼圖、地圖、任務、電台、語音和過場都來自 PS2 版;選單圖片與文字是 re3 自己的,側走和倒走的動作由工具產生,較為簡單。不播放開頭影片。
-- 請勿與 PC 版互換存檔,這點沒有測試過。
-
-**使用 PC 版**:
-
-複製一份遊戲資料夾，把 `gamefiles/` 的內容合併進去，再放入 `build/src/re3` 執行。`ON` 版在 Options > Graphics Setup 的 **Frame Rate** 選擇幀率:選 40、60、90、120 或不限時,遊戲邏輯仍是每秒 30 步,中間的畫面由補幀產生;選 30 則不補幀。垂直同步可另行設定。同一頁的 **PS2 Graphics** 可開啟 PS2 風格的畫面,**Like the Original PS2** 一次設成原版的樣子(30 幀、不補幀)。`OFF` 版保留原有計時方式。
