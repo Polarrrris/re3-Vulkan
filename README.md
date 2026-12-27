@@ -7,7 +7,7 @@ re3 (GTA III, reverse engineered) for Linux with a Vulkan renderer, smooth high 
 - **PS2 graphics** as an option, with a menu page for every part of it
 - **ps2import**: plays from your disc of the **PS2 version**, no PC version needed
 
-No game files, executables or saves are included. You need your own copy of the original GTA III for PC or PlayStation 2, not the Definitive Edition.
+The models, maps and sounds of the game aren't included, nor its executable. `gamefiles/` holds the additions of the re3 project, among them its versions of the texts, a mission script and a few textures, which are based on those of the game. You need your own copy of the original GTA III for PC or PlayStation 2, not the Definitive Edition.
 
 **Looking for the R36S / PortMaster package?** Use the [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases).
 
@@ -75,7 +75,7 @@ This project is unofficial, isn't connected to Rockstar Games or Take-Two, and g
 
 ## 繁體中文說明
 
-這是 re3（GTA III 逆向工程版）的完整原始碼，使用 Vulkan 繪圖，支援高更新率，並可選用 PS2 版的畫面風格。這裡不含遊戲檔案，請自備原版遊戲（PC 版或 PS2 版皆可，不是最終版三部曲）。
+這是 re3（GTA III 逆向工程版）的完整原始碼，使用 Vulkan 繪圖，支援高更新率，並可選用 PS2 版的畫面風格。這裡不含遊戲的模型、地圖、聲音與執行檔；`gamefiles/` 是 re3 專案原有的附加檔案，其中的文字、一份任務腳本與少數貼圖是以原版遊戲為基礎修改的。請自備原版遊戲（PC 版或 PS2 版皆可，不是最終版三部曲）。
 
 **建置**：備妥上面列出的開發套件後執行 `./build.sh`，完成後會有 `build/src/re3`（遊戲）與 `build/ps2import`（匯入工具）。
 
