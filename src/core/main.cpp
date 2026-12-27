@@ -360,7 +360,7 @@ DoFade(void)
 bool
 RwGrabScreen(RwCamera *camera, RwChar *filename)
 {
-	char temp[255];
+	char temp[1200];
 	RwImage *pImage = RsGrabScreen(camera);
 	bool result = true;
 

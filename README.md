@@ -1,6 +1,6 @@
 # re3-Vulkan
 
-re3 (GTA III, reverse engineered) for Linux with a Vulkan renderer, smooth high refresh rates and an optional PlayStation 2 look. This repository has the **complete source**, including the history of the project it is based on.
+re3 (GTA III, reverse engineered) for Linux and Windows with a Vulkan renderer, smooth high refresh rates and an optional PlayStation 2 look. This repository has the **complete source**, including the history of the project it is based on.
 
 - **Vulkan** through [librw-vulkan](https://github.com/Polarrrris/librw-vulkan)
 - **30 Hz gameplay with independent rendering**: the game logic keeps its original rate, while the camera, characters, vehicles and moving parts are interpolated up to the refresh rate of the screen
@@ -8,6 +8,8 @@ re3 (GTA III, reverse engineered) for Linux with a Vulkan renderer, smooth high 
 - **ps2import**: plays from your disc of the **PS2 version**, no PC version needed
 
 The models, maps and sounds of the game aren't included, nor its executable. `gamefiles/` holds the additions of the re3 project, among them its versions of the texts, a mission script and a few textures, which are based on those of the game. You need your own copy of the original GTA III for PC or PlayStation 2, not the Definitive Edition.
+
+**Want to play on a PC?** The [releases](https://github.com/Polarrrris/re3-Vulkan/releases) have packages for Windows, Linux and the Steam Deck. `package/build.sh linux` or `package/build.sh windows` builds them, with Docker.
 
 **Looking for the R36S / PortMaster package?** Use the [re3-PortMaster releases](https://github.com/Polarrrris/re3-PortMaster/releases).
 

@@ -361,3 +361,8 @@ codewarrior/Release/
 codewarrior/Debug/
 
 src/extras/GitSHA1.cpp
+
+# package/build.sh
+/build-*/
+/*-x86_64.tar.gz
+/*-x86_64.zip
