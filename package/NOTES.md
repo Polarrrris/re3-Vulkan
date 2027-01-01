@@ -1,3 +1,7 @@
+New since v1.0-test1, reported by ZLau92 and only to be seen above 30 pictures per second:
+
+- Debug menu (Ctrl + M): a key press moves one line and no longer several ([#1](https://github.com/Polarrrris/re3-Vulkan/issues/1))
+
 GTA III for Windows, Linux and the Steam Deck, ready to play. You need your own copy of the game: the image (`.iso` or `.chd`) of your American PlayStation 2 disc (SLUS-20062), or the files of the PC version, not the Definitive Edition. No game data is included.
 
 1. Unpack the `windows` or the `linux` package.
